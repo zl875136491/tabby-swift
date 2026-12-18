@@ -190,6 +190,19 @@ struct TabbySelfTest {
         assertTrue(!FileManager.default.fileExists(atPath: generated.privateKeyPath), "Deleted private key file")
         print("  [PASS] SSHKeyManager (ed25519 generate, inspect, delete)")
 
-        print("ALL 13/13 TEST SUITES PASSED!")
+        // 14. Zmodem protocol CRC-16, ZDLE escape & ZFILE payload parsing
+        let crc = ZmodemHandler.crc16([0x01, 0x00, 0x00, 0x00, 0x23])
+        assertTrue(crc != 0, "CRC-16 computed")
+        let escaped = ZmodemHandler.zdleEscape(Data([0x41, 0x18, 0x11, 0x42]))
+        assertEqual(escaped, Data([0x41, 0x18, 0x58, 0x18, 0x51, 0x42]), "ZDLE escape")
+        let zfilePayload = Data("report.tar.gz\01048576 0 0\0".utf8)
+        let (zfName, zfSize) = ZmodemHandler.parseZFilePayload(zfilePayload)
+        assertEqual(zfName, "report.tar.gz", "ZFILE filename")
+        assertEqual(zfSize, 1048576, "ZFILE size")
+        let parsedHex = ZmodemHandler.parseHeader(from: Data("**\u{18}B0100000023be50\r\n".utf8))
+        assertEqual(parsedHex?.type, ZmodemHandler.ZRINIT, "Parsed hex ZRINIT header")
+        print("  [PASS] ZmodemHandler (CRC-16, ZDLE, ZFILE & Hex header)")
+
+        print("ALL 14/14 TEST SUITES PASSED!")
     }
 }

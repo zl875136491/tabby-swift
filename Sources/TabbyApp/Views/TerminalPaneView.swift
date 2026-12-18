@@ -30,6 +30,10 @@ struct TerminalPaneView: View {
                         serialStatusBar
                     }
 
+                    if controller.zmodemState.isActive {
+                        zmodemProgressBar
+                    }
+
                     TerminalViewRepresentable(
                         controller: controller,
                         colorScheme: scheme,
@@ -37,7 +41,7 @@ struct TerminalPaneView: View {
                         opacity: configService.config.appearance.vibrancy
                             ? min(0.85, configService.config.appearance.opacity)
                             : configService.config.appearance.opacity,
-                        isFocused: isFocused && workspace.activeTabID == tabState.id,
+                        isFocused: isFocused && workspace.activeTabID == tabState.id && !workspace.isSettingsPresented,
                         onActivate: {
                             if tabState.focusedPaneID != controller.id {
                                 tabState.focusedPaneID = controller.id
@@ -93,12 +97,63 @@ struct TerminalPaneView: View {
                 )
                 .frame(width: 340)
             }
+
+            if controller.isPortForwardsOpen, controller.profile.type == .ssh {
+                Divider().background(scheme.borderSubtle)
+                PortForwardManagerView(
+                    workspace: workspace,
+                    configService: configService,
+                    scheme: scheme,
+                    compact: true,
+                    filterProfileID: controller.profile.id,
+                    onClose: { controller.isPortForwardsOpen = false }
+                )
+                .frame(width: 320)
+                .background(scheme.backgroundRGB.swiftUIColor)
+            }
         }
         .onChange(of: controller.bellFlashCount) { _, _ in
             withAnimation(.easeOut(duration: 0.08)) { ui.showBellFlash = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                 withAnimation(.easeOut(duration: 0.12)) { ui.showBellFlash = false }
             }
+        }
+    }
+
+    private var zmodemProgressBar: some View {
+        let st = controller.zmodemState
+        return HStack(spacing: 10) {
+            Image(systemName: st.direction == .download ? "arrow.down.doc.fill" : "arrow.up.doc.fill")
+                .foregroundColor(scheme.accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(st.direction == .download ? i18n.t("zmodem.receiving") : i18n.t("zmodem.sending"))
+                        .font(.system(size: 11, weight: .semibold))
+                    if !st.filename.isEmpty {
+                        Text(st.filename)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                ProgressView(value: st.totalBytes > 0 ? st.progress : 0.0)
+                    .progressViewStyle(.linear)
+                    .frame(maxWidth: 260)
+            }
+            Text(st.formattedProgress)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.secondary)
+            Spacer()
+            Button(i18n.t("zmodem.cancel"), role: .destructive) {
+                controller.cancelZmodem()
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(scheme.chromeBackground)
+        .overlay(alignment: .bottom) {
+            Divider().background(scheme.borderSubtle)
         }
     }
 

@@ -5,6 +5,7 @@ import TabbyTerminal
 enum SidebarTab: String, CaseIterable, Identifiable {
     case connections
     case sessions
+    case forwards
     case keys
 
     var id: String { rawValue }
@@ -16,14 +17,15 @@ private final class SidebarUIState: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var quickConnectText: String = ""
     @Published var broadcastInput: String = ""
-    @Published var collapsedGroupIDs: Set<String> = []
     @Published var showingNewGroupAlert = false
     @Published var newGroupName = ""
 }
 
+/// Standard macOS native Sidebar using `List` with `.listStyle(.sidebar)`
 struct SidebarView: View {
     @ObservedObject var workspace: WorkspaceStore
     @ObservedObject var configService: ConfigService
+    @ObservedObject var forwardManager: PortForwardManager = .shared
     @ObservedObject var l10n: LocalizationService = .shared
     @StateObject private var ui = SidebarUIState()
 
@@ -33,28 +35,83 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Segmented Switcher: Connections | Active Sessions | SSH Keys
-            HStack(spacing: 3) {
-                sidebarSegmentButton(.connections, icon: "server.rack", title: l10n.t("sidebar.connections"))
-                sidebarSegmentButton(.sessions, icon: "bolt.horizontal.circle", title: l10n.t("sidebar.sessions"), badge: workspace.allActiveSessions().count)
-                sidebarSegmentButton(.keys, icon: "key.fill", title: l10n.t("sidebar.keys"))
+            // Native macOS segmented switcher
+            Picker("", selection: $ui.activeTab) {
+                Image(systemName: "server.rack")
+                    .help(l10n.t("sidebar.connections"))
+                    .tag(SidebarTab.connections)
+                Image(systemName: "bolt.horizontal.circle")
+                    .help(l10n.t("sidebar.sessions"))
+                    .tag(SidebarTab.sessions)
+                Image(systemName: "arrow.left.arrow.right.circle")
+                    .help(l10n.t("sidebar.forwards"))
+                    .tag(SidebarTab.forwards)
+                Image(systemName: "key.fill")
+                    .help(l10n.t("sidebar.keys"))
+                    .tag(SidebarTab.keys)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .background(scheme.chromeBackground)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
 
-            Divider().background(scheme.borderSubtle)
+            // Current tab caption + status badge
+            HStack(spacing: 6) {
+                Text(currentTabTitle)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                if ui.activeTab == .connections {
+                    Button(action: { workspace.beginCreateProfile(type: .ssh) }) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .help(l10n.t("sidebar.new_ssh"))
+
+                    Button(action: { ui.showingNewGroupAlert = true }) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.borderless)
+                    .help(l10n.t("sidebar.new_group"))
+                } else if ui.activeTab == .sessions {
+                    Text("\(workspace.allActiveSessions().count)")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.secondary.opacity(0.2), in: Capsule())
+                } else if ui.activeTab == .forwards && forwardManager.activeCount > 0 {
+                    Text("\(forwardManager.activeCount)")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.green.opacity(0.2), in: Capsule())
+                        .foregroundColor(.green)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
+
+            Divider()
 
             switch ui.activeTab {
             case .connections:
                 connectionsTab
             case .sessions:
                 activeSessionsTab
+            case .forwards:
+                PortForwardManagerView(
+                    workspace: workspace,
+                    configService: configService,
+                    scheme: scheme,
+                    compact: true
+                )
             case .keys:
                 SSHKeyManagerView(workspace: workspace, scheme: scheme, compact: true)
             }
         }
-        .background(scheme.chromeBackground.opacity(configService.config.appearance.vibrancy ? 0.45 : 0.92))
         .alert(l10n.t("group.new_title"), isPresented: $ui.showingNewGroupAlert) {
             TextField(l10n.t("group.name_placeholder"), text: $ui.newGroupName)
             Button(l10n.t("action.cancel"), role: .cancel) { ui.newGroupName = "" }
@@ -68,188 +125,162 @@ struct SidebarView: View {
         }
     }
 
-    private func sidebarSegmentButton(_ tab: SidebarTab, icon: String, title: String, badge: Int = 0) -> some View {
-        let selected = ui.activeTab == tab
-        return Button(action: { ui.activeTab = tab }) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 11))
-                Text(title)
-                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    .lineLimit(1)
-                if badge > 0 {
-                    Text("\(badge)")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(selected ? scheme.accentColor : Color.secondary.opacity(0.3), in: Capsule())
-                        .foregroundColor(selected ? .white : .primary)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(selected ? scheme.tabActiveBackground : Color.clear)
-            )
-            .foregroundColor(selected ? scheme.foregroundRGB.swiftUIColor : scheme.foregroundRGB.swiftUIColor.opacity(0.65))
+    private var currentTabTitle: String {
+        switch ui.activeTab {
+        case .connections: return l10n.t("sidebar.connections")
+        case .sessions: return l10n.t("sidebar.sessions")
+        case .forwards: return l10n.t("sidebar.forwards")
+        case .keys: return l10n.t("sidebar.keys")
         }
-        .buttonStyle(.plain)
     }
 
-    // MARK: - 1. Connections Tree (SSH / Groups / ~/.ssh/config / Local / Serial)
+    // MARK: - 1. Connections Sidebar (Native macOS Sidebar List)
 
     private var connectionsTab: some View {
         VStack(spacing: 0) {
-            // Inline Quick Connect Bar
-            HStack(spacing: 6) {
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 11))
-                    .foregroundColor(.green)
-                TextField(l10n.t("sidebar.quick_connect"), text: $ui.quickConnectText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11, design: .monospaced))
-                    .onSubmit {
-                        let target = ui.quickConnectText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !target.isEmpty else { return }
-                        workspace.quickConnect(target)
-                        ui.quickConnectText = ""
+            // Quick Connect + Filter header
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(.green)
+                    TextField(l10n.t("sidebar.quick_connect"), text: $ui.quickConnectText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, design: .monospaced))
+                        .onSubmit {
+                            let target = ui.quickConnectText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !target.isEmpty else { return }
+                            workspace.quickConnect(target)
+                            ui.quickConnectText = ""
+                        }
+                    if !ui.quickConnectText.isEmpty {
+                        Button(action: {
+                            workspace.quickConnect(ui.quickConnectText)
+                            ui.quickConnectText = ""
+                        }) {
+                            Image(systemName: "arrow.right.circle.fill")
+                                .foregroundColor(.green)
+                        }
+                        .buttonStyle(.plain)
                     }
-                if !ui.quickConnectText.isEmpty {
-                    Button(action: {
-                        workspace.quickConnect(ui.quickConnectText)
-                        ui.quickConnectText = ""
-                    }) {
-                        Image(systemName: "arrow.right.circle.fill")
-                            .foregroundColor(.green)
-                    }
-                    .buttonStyle(.plain)
                 }
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(scheme.backgroundRGB.swiftUIColor.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(scheme.borderSubtle, lineWidth: 1))
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
 
-            // Search + Quick Create SSH / Group
-            HStack(spacing: 5) {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)
                     TextField(l10n.t("sidebar.search_placeholder"), text: $ui.searchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11))
+                    if !ui.searchQuery.isEmpty {
+                        Button(action: { ui.searchQuery = "" }) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(scheme.backgroundRGB.swiftUIColor.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
-
-                Button(action: {
-                    workspace.beginCreateProfile(type: .ssh)
-                }) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundColor(scheme.accentColor)
-                }
-                .buttonStyle(.plain)
-                .help(l10n.t("sidebar.new_ssh"))
-
-                Button(action: { ui.showingNewGroupAlert = true }) {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help(l10n.t("sidebar.new_group"))
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(8)
 
-            Divider().background(scheme.borderSubtle)
+            Divider()
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    // User Profile Groups
-                    ForEach(configService.config.groups) { group in
-                        let groupProfiles = filterProfiles(configService.config.profiles.filter { $0.groupID == group.id })
-                        groupSection(
-                            id: "group:\(group.id)",
-                            title: group.name,
-                            icon: "folder.fill",
-                            count: groupProfiles.count,
-                            profiles: groupProfiles,
-                            onDeleteGroup: { configService.deleteGroup(id: group.id) }
-                        )
-                    }
-
-                    // Ungrouped Saved Profiles (SSH / Telnet / Serial / Custom Local)
-                    let ungrouped = filterProfiles(configService.config.profiles.filter { $0.groupID == nil })
-                    if !ungrouped.isEmpty || configService.config.groups.isEmpty {
-                        groupSection(
-                            id: "saved",
-                            title: configService.config.groups.isEmpty ? l10n.t("sidebar.group.saved") : l10n.t("sidebar.group.ungrouped"),
-                            icon: "star.fill",
-                            count: ungrouped.count,
-                            profiles: ungrouped,
-                            emptyCTA: true
-                        )
-                    }
-
-                    // Imported ~/.ssh/config Hosts
-                    if configService.config.ssh.importOpenSSHConfig {
-                        let sshConfigHosts = filterProfiles(SSHConfigParser.parseDefaultConfig())
-                        if !sshConfigHosts.isEmpty {
-                            groupSection(
-                                id: "ssh-config",
-                                title: l10n.t("sidebar.group.ssh_config"),
-                                icon: "network",
-                                count: sshConfigHosts.count,
-                                profiles: sshConfigHosts
-                            )
+            // Standard macOS Sidebar List
+            List {
+                // User Custom Groups
+                ForEach(configService.config.groups) { group in
+                    let groupProfiles = filterProfiles(configService.config.profiles.filter { $0.groupID == group.id })
+                    Section {
+                        ForEach(groupProfiles) { profile in
+                            sidebarProfileRow(profile)
+                        }
+                    } header: {
+                        HStack {
+                            Label(group.name, systemImage: "folder.fill")
+                            Spacer()
+                            Text("\(groupProfiles.count)")
+                                .font(.caption2.monospaced())
+                                .foregroundColor(.secondary)
+                        }
+                        .contextMenu {
+                            Button(l10n.t("sidebar.new_ssh")) { workspace.beginCreateProfile(type: .ssh) }
+                            Divider()
+                            Button(l10n.t("action.delete"), role: .destructive) {
+                                configService.deleteGroup(id: group.id)
+                            }
                         }
                     }
+                }
 
-                    // Builtin Local Shells
-                    if configService.config.terminal.showBuiltinProfiles {
-                        let locals = filterProfiles(Profile.discoverBuiltinLocalProfiles())
-                        if !locals.isEmpty {
-                            groupSection(
-                                id: "local",
-                                title: l10n.t("sidebar.group.local"),
-                                icon: "terminal",
-                                count: locals.count,
-                                profiles: locals
-                            )
+                // Saved / Ungrouped Connections
+                let ungrouped = filterProfiles(configService.config.profiles.filter { $0.groupID == nil })
+                Section {
+                    if ungrouped.isEmpty && configService.config.groups.isEmpty {
+                        Button(action: { workspace.beginCreateProfile(type: .ssh) }) {
+                            Label(l10n.t("sidebar.add_first_ssh"), systemImage: "plus.circle")
+                                .foregroundColor(.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        ForEach(ungrouped) { profile in
+                            sidebarProfileRow(profile)
                         }
                     }
+                } header: {
+                    Text(configService.config.groups.isEmpty ? l10n.t("sidebar.group.saved") : l10n.t("sidebar.group.ungrouped"))
+                }
 
-                    // Live Serial Ports
-                    let serials = filterProfiles(SerialSession.availablePorts().map { port in
-                        Profile(
-                            id: "builtin:serial:\(port)",
-                            type: .serial,
-                            name: URL(fileURLWithPath: port).lastPathComponent,
-                            icon: "cable.connector",
-                            isBuiltin: true,
-                            serialOptions: SerialProfileOptions(portPath: port, baudRate: 115200)
-                        )
-                    })
-                    if !serials.isEmpty {
-                        groupSection(
-                            id: "serial",
-                            title: l10n.t("sidebar.group.serial"),
-                            icon: "cable.connector",
-                            count: serials.count,
-                            profiles: serials
-                        )
+                // Imported ~/.ssh/config Hosts
+                if configService.config.ssh.importOpenSSHConfig {
+                    let sshConfigHosts = filterProfiles(SSHConfigParser.parseDefaultConfig())
+                    if !sshConfigHosts.isEmpty {
+                        Section(l10n.t("sidebar.group.ssh_config")) {
+                            ForEach(sshConfigHosts) { profile in
+                                sidebarProfileRow(profile)
+                            }
+                        }
                     }
                 }
-                .padding(.vertical, 6)
-                .padding(.horizontal, 6)
+
+                // Builtin Local Shells
+                if configService.config.terminal.showBuiltinProfiles {
+                    let locals = filterProfiles(Profile.discoverBuiltinLocalProfiles())
+                    if !locals.isEmpty {
+                        Section(l10n.t("sidebar.group.local")) {
+                            ForEach(locals) { profile in
+                                sidebarProfileRow(profile)
+                            }
+                        }
+                    }
+                }
+
+                // Serial Devices
+                let serials = filterProfiles(SerialSession.availablePorts().map { port in
+                    Profile(
+                        id: "builtin:serial:\(port)",
+                        type: .serial,
+                        name: URL(fileURLWithPath: port).lastPathComponent,
+                        icon: "cable.connector",
+                        isBuiltin: true,
+                        serialOptions: SerialProfileOptions(portPath: port, baudRate: 115200)
+                    )
+                })
+                if !serials.isEmpty {
+                    Section(l10n.t("sidebar.group.serial")) {
+                        ForEach(serials) { profile in
+                            sidebarProfileRow(profile)
+                        }
+                    }
+                }
             }
+            .listStyle(.sidebar)
         }
     }
 
@@ -263,87 +294,16 @@ struct SidebarView: View {
         }
     }
 
-    private func groupSection(
-        id: String,
-        title: String,
-        icon: String,
-        count: Int,
-        profiles: [Profile],
-        emptyCTA: Bool = false,
-        onDeleteGroup: (() -> Void)? = nil
-    ) -> some View {
-        let isCollapsed = ui.collapsedGroupIDs.contains(id)
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
-                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(.secondary)
-                    .frame(width: 12)
-                Image(systemName: icon)
-                    .font(.system(size: 10))
-                    .foregroundColor(scheme.accentColor.opacity(0.85))
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(scheme.foregroundRGB.swiftUIColor.opacity(0.8))
-                    .lineLimit(1)
-                Spacer()
-                Text("\(count)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.secondary)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if isCollapsed { ui.collapsedGroupIDs.remove(id) }
-                else { ui.collapsedGroupIDs.insert(id) }
-            }
-            .contextMenu {
-                Button(l10n.t("sidebar.new_ssh")) {
-                    workspace.beginCreateProfile(type: .ssh)
-                }
-                if let onDeleteGroup {
-                    Divider()
-                    Button(l10n.t("action.delete"), role: .destructive, action: onDeleteGroup)
-                }
-            }
-
-            if !isCollapsed {
-                if profiles.isEmpty && emptyCTA {
-                    Button(action: { workspace.beginCreateProfile(type: .ssh) }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus.circle")
-                            Text(l10n.t("sidebar.add_first_ssh"))
-                        }
-                        .font(.system(size: 11))
-                        .foregroundColor(scheme.accentColor)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(scheme.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 4)
-                } else {
-                    ForEach(profiles) { profile in
-                        profileRow(profile)
-                    }
-                }
-            }
-        }
-    }
-
-    private func profileRow(_ profile: Profile) -> some View {
+    private func sidebarProfileRow(_ profile: Profile) -> some View {
         HStack(spacing: 8) {
             Image(systemName: profile.resolvedSymbol)
                 .font(.system(size: 12))
-                .foregroundColor(profile.type == .ssh ? .green : scheme.accentColor)
+                .foregroundColor(profile.type == .ssh ? .green : .accentColor)
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(profile.name)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(scheme.foregroundRGB.swiftUIColor)
                     .lineLimit(1)
                 Text(profile.subtitle)
                     .font(.system(size: 10, design: .monospaced))
@@ -364,9 +324,7 @@ struct SidebarView: View {
                 .help(l10n.t("action.open_sftp"))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(scheme.backgroundRGB.swiftUIColor.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onTapGesture {
             workspace.openNewTab(profile: profile)
@@ -413,77 +371,63 @@ struct SidebarView: View {
                     .foregroundColor(.secondary)
                 Spacer()
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 5) {
-                        ForEach(sessions) { item in
-                            let isCurrent = (workspace.activeTabID == item.tabID && workspace.activeSplitTab?.focusedPaneID == item.paneID)
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(statusColor(for: item.controller.sessionState))
-                                    .frame(width: 7, height: 7)
+                List(sessions) { item in
+                    let isCurrent = (workspace.activeTabID == item.tabID && workspace.activeSplitTab?.focusedPaneID == item.paneID)
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(statusColor(for: item.controller.sessionState))
+                            .frame(width: 7, height: 7)
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 5) {
-                                        Text(item.controller.title)
-                                            .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
-                                            .lineLimit(1)
-                                        Text(item.controller.profile.type.displayName)
-                                            .font(.system(size: 9, weight: .bold))
-                                            .padding(.horizontal, 4)
-                                            .padding(.vertical, 1)
-                                            .background(Color.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 3))
-                                    }
-                                    Text(item.controller.currentWorkingDirectory ?? item.controller.profile.subtitle)
-                                        .font(.system(size: 10, design: .monospaced))
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-
-                                Spacer(minLength: 4)
-
-                                if item.controller.profile.type == .ssh {
-                                    Button(action: {
-                                        workspace.focusSession(tabID: item.tabID, paneID: item.paneID)
-                                        item.controller.isSFTPOpen.toggle()
-                                    }) {
-                                        Image(systemName: "folder.badge.gearshape")
-                                            .font(.system(size: 11))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(l10n.t("action.open_sftp"))
-                                }
-
-                                Button(action: {
-                                    item.controller.reconnect()
-                                }) {
-                                    Image(systemName: "arrow.clockwise")
-                                        .font(.system(size: 10))
-                                }
-                                .buttonStyle(.plain)
-                                .help(l10n.t("action.reconnect"))
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                Text(item.controller.title)
+                                    .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
+                                    .lineLimit(1)
+                                Text(item.controller.profile.type.displayName)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 3))
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7)
-                                    .fill(isCurrent ? scheme.accentColor.opacity(0.18) : scheme.backgroundRGB.swiftUIColor.opacity(0.4))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7)
-                                    .stroke(isCurrent ? scheme.accentColor.opacity(0.6) : scheme.borderSubtle, lineWidth: 1)
-                            )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                workspace.focusSession(tabID: item.tabID, paneID: item.paneID)
-                            }
+                            Text(item.controller.currentWorkingDirectory ?? item.controller.profile.subtitle)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
+
+                        Spacer(minLength: 4)
+
+                        if item.controller.profile.type == .ssh {
+                            Button(action: {
+                                workspace.focusSession(tabID: item.tabID, paneID: item.paneID)
+                                item.controller.isSFTPOpen.toggle()
+                            }) {
+                                Image(systemName: "folder.badge.gearshape")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.plain)
+                            .help(l10n.t("action.open_sftp"))
+                        }
+
+                        Button(action: { item.controller.reconnect() }) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .help(l10n.t("action.reconnect"))
                     }
-                    .padding(8)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        workspace.isSettingsPresented = false
+                        workspace.focusSession(tabID: item.tabID, paneID: item.paneID)
+                    }
                 }
+                .listStyle(.sidebar)
             }
 
-            Divider().background(scheme.borderSubtle)
+            Divider()
 
             // Multi-Connection Broadcast Command Bar
             VStack(alignment: .leading, spacing: 6) {
@@ -508,7 +452,6 @@ struct SidebarView: View {
                 }
             }
             .padding(8)
-            .background(scheme.chromeBackground)
         }
     }
 

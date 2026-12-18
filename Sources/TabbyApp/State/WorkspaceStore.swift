@@ -73,6 +73,7 @@ public final class WorkspaceStore: ObservableObject {
 
     @Published public var tabs: [WorkspaceTabKind] = []
     @Published public var activeTabID: UUID? = nil
+    @Published public var isSettingsPresented: Bool = false
     @Published public var isCommandPaletteOpen: Bool = false
     @Published public var isProfileSelectorOpen: Bool = false
     @Published public var renamingTabID: UUID? = nil
@@ -173,6 +174,9 @@ public final class WorkspaceStore: ObservableObject {
     public func openNewTab(profile: Profile? = nil, sshPassword: String? = nil) {
         let resolvedProfile = profile ?? configService.defaultProfile()
         configService.recordRecentProfile(resolvedProfile)
+        if resolvedProfile.type == .ssh {
+            PortForwardManager.shared.syncConfiguredForwards(for: resolvedProfile)
+        }
         let controller = TerminalController(
             profile: resolvedProfile,
             scrollbackLines: configService.config.terminal.scrollbackLines,
@@ -181,19 +185,20 @@ public final class WorkspaceStore: ObservableObject {
         let splitState = SplitTabState(initialController: controller)
         tabs.append(.terminal(splitState))
         activeTabID = splitState.id
+        isSettingsPresented = false
     }
 
     public func openSettingsTab() {
-        if let existing = tabs.first(where: {
-            if case .settings = $0 { return true }
-            return false
-        }) {
-            activeTabID = existing.id
-            return
-        }
-        let id = UUID()
-        tabs.append(.settings(id))
-        activeTabID = id
+        isSettingsPresented = true
+    }
+
+    public func closeSettings() {
+        isSettingsPresented = false
+    }
+
+    public func togglePortForwardsInActivePane() {
+        guard let ctrl = activeTerminalController, ctrl.profile.type == .ssh else { return }
+        ctrl.isPortForwardsOpen.toggle()
     }
 
     public func closeTab(id: UUID) {

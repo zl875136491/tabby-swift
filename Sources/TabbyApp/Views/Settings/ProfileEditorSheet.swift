@@ -16,7 +16,8 @@ private final class ProfileEditorViewModel: ObservableObject {
     @Published var sshAuth: SSHAuthMethod
     @Published var sshPassword: String
     @Published var sshKeyPath: String
-    @Published var sshJumpHost: String
+    @Published var sshJumpHops: [String]
+    @Published var customJumpInput: String = ""
     @Published var sshAgentForward: Bool
     @Published var sshX11Forward: Bool
     @Published var sshKeepalive: Int
@@ -50,7 +51,10 @@ private final class ProfileEditorViewModel: ObservableObject {
         let accountKey = "\(ssh.user)@\(ssh.host):\(ssh.port)"
         self.sshPassword = ssh.host.isEmpty ? "" : (KeychainService.getPassword(account: accountKey) ?? "")
         self.sshKeyPath = ssh.privateKeyPaths.first ?? ""
-        self.sshJumpHost = ssh.jumpHost
+        self.sshJumpHops = ssh.jumpHost
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
         self.sshAgentForward = ssh.agentForward
         self.sshX11Forward = ssh.x11Forward
         self.sshKeepalive = ssh.keepaliveInterval
@@ -79,13 +83,17 @@ private final class ProfileEditorViewModel: ObservableObject {
             let parsedArgs = localArgs.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             updated.localOptions = LocalProfileOptions(command: localCommand, args: parsedArgs, cwd: localCwd)
         case .ssh:
+            let joinedJumps = sshJumpHops
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: ",")
             updated.sshOptions = SSHProfileOptions(
                 host: sshHost.trimmingCharacters(in: .whitespaces),
                 port: sshPort,
                 user: sshUser.trimmingCharacters(in: .whitespaces),
                 authMethod: sshAuth,
                 privateKeyPaths: sshKeyPath.isEmpty ? [] : [sshKeyPath],
-                jumpHost: sshJumpHost,
+                jumpHost: joinedJumps,
                 agentForward: sshAgentForward,
                 x11Forward: sshX11Forward,
                 keepaliveInterval: sshKeepalive,
@@ -128,6 +136,27 @@ struct ProfileEditorSheet: View {
         self.onSave = onSave
     }
 
+    /// Available SSH candidates for visual Jump Host picking
+    private var availableJumpHosts: [(label: String, spec: String)] {
+        var candidates: [(String, String)] = []
+        for p in configService.config.profiles where p.type == .ssh && p.id != vm.profile.id {
+            if let opts = p.sshOptions, !opts.host.isEmpty {
+                let userPart = opts.user.isEmpty ? "" : "\(opts.user)@"
+                let portPart = opts.port == 22 ? "" : ":\(opts.port)"
+                let spec = "\(userPart)\(opts.host)\(portPart)"
+                candidates.append(("\(p.name) (\(spec))", spec))
+            }
+        }
+        if configService.config.ssh.importOpenSSHConfig {
+            for p in SSHConfigParser.parseDefaultConfig() {
+                if let alias = p.sshOptions?.sshConfigHostAlias, !alias.isEmpty {
+                    candidates.append(("\(alias) (~/.ssh/config)", alias))
+                }
+            }
+        }
+        return candidates
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(isNew ? "\(l10n.t("profile.new_title")) (\(vm.profile.type.displayName))" : l10n.t("profile.edit_title"))
@@ -163,16 +192,81 @@ struct ProfileEditorSheet: View {
 
                     SecureField(l10n.t("profile.ssh.password"), text: $vm.sshPassword)
 
-                    // Direct Picker from SSHKeyManager!
                     Picker(l10n.t("profile.ssh.key"), selection: $vm.sshKeyPath) {
                         Text(l10n.t("profile.ssh.key_none")).tag("")
                         ForEach(keyManager.keys) { key in
                             Text("\(key.name) (\(key.keyType))").tag(key.privateKeyPath)
                         }
                     }
-
                     TextField(l10n.t("profile.ssh.key_custom"), text: $vm.sshKeyPath)
-                    TextField(l10n.t("profile.ssh.jumphost"), text: $vm.sshJumpHost)
+
+                    // Visual Jump Host / ProxyJump Chain Section
+                    Section(l10n.t("profile.ssh.jumphost_title")) {
+                        // Visual hop topology preview
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                hopChip(icon: "laptopcomputer", text: l10n.t("profile.ssh.jumphost_local"), color: .secondary)
+                                ForEach(Array(vm.sshJumpHops.enumerated()), id: \.offset) { idx, hop in
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(.secondary)
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "shield.lefthalf.filled")
+                                            .font(.system(size: 10))
+                                        Text(hop)
+                                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                        Button(action: { vm.sshJumpHops.remove(at: idx) }) {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 11))
+                                                .foregroundColor(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.orange.opacity(0.16), in: Capsule())
+                                    .foregroundColor(.orange)
+                                }
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(.secondary)
+                                hopChip(
+                                    icon: "server.rack",
+                                    text: vm.sshHost.isEmpty ? "target" : vm.sshHost,
+                                    color: .green
+                                )
+                            }
+                            .padding(.vertical, 4)
+                        }
+
+                        if !availableJumpHosts.isEmpty {
+                            Menu {
+                                ForEach(availableJumpHosts, id: \.spec) { item in
+                                    Button(item.label) {
+                                        if !vm.sshJumpHops.contains(item.spec) {
+                                            vm.sshJumpHops.append(item.spec)
+                                        }
+                                    }
+                                }
+                                if !vm.sshJumpHops.isEmpty {
+                                    Divider()
+                                    Button(l10n.t("profile.ssh.jumphost_direct"), role: .destructive) {
+                                        vm.sshJumpHops.removeAll()
+                                    }
+                                }
+                            } label: {
+                                Label(l10n.t("profile.ssh.jumphost_add"), systemImage: "plus.circle")
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            TextField(l10n.t("profile.ssh.jumphost_custom"), text: $vm.customJumpInput)
+                                .onSubmit { addCustomJump() }
+                            Button(l10n.t("action.create")) { addCustomJump() }
+                                .disabled(vm.customJumpInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    }
+
                     TextField(l10n.t("profile.ssh.keepalive"), value: $vm.sshKeepalive, format: .number)
                     Toggle(l10n.t("profile.ssh.agent_forward"), isOn: $vm.sshAgentForward)
                     Toggle(l10n.t("profile.ssh.x11_forward"), isOn: $vm.sshX11Forward)
@@ -250,6 +344,26 @@ struct ProfileEditorSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 560, height: 580)
+        .frame(width: 580, height: 640)
+    }
+
+    private func hopChip(icon: String, text: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 10))
+            Text(text).font(.system(size: 11, weight: .medium, design: .monospaced))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(color.opacity(0.14), in: Capsule())
+        .foregroundColor(color)
+    }
+
+    private func addCustomJump() {
+        let trimmed = vm.customJumpInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !vm.sshJumpHops.contains(trimmed) {
+            vm.sshJumpHops.append(trimmed)
+        }
+        vm.customJumpInput = ""
     }
 }

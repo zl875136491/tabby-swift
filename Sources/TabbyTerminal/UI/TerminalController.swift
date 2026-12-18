@@ -18,9 +18,12 @@ public final class TerminalController: ObservableObject, Identifiable {
     @Published public var searchMatchCount: Int = 0
     @Published public var activeSearchIndex: Int = 0
     @Published public var isSFTPOpen: Bool = false
+    @Published public var isPortForwardsOpen: Bool = false
+    @Published public var zmodemState: ZmodemTransferState = .idle
 
     public let buffer: TerminalBuffer
     public let parser: VTParser
+    public let zmodem = ZmodemHandler()
     public private(set) var session: TerminalSession?
 
     public var onBufferUpdated: (() -> Void)?
@@ -132,8 +135,19 @@ public final class TerminalController: ObservableObject, Identifiable {
         }()
 
         let newSession = TerminalSessionFactory.makeSession(profile: profile, sshPassword: resolvedPassword)
+        zmodem.onSendToRemote = { [weak newSession] outData in
+            newSession?.write(outData)
+        }
+        zmodem.onPassThroughToTerminal = { [weak self] passData in
+            self?.parser.feed(passData)
+        }
+        zmodem.onStateChange = { [weak self] newState in
+            DispatchQueue.main.async {
+                self?.zmodemState = newState
+            }
+        }
         newSession.onData = { [weak self] data in
-            self?.parser.feed(data)
+            self?.zmodem.processIncoming(data)
         }
         newSession.onStateChange = { [weak self] newState in
             DispatchQueue.main.async {
@@ -142,6 +156,10 @@ public final class TerminalController: ObservableObject, Identifiable {
         }
         self.session = newSession
         newSession.start(cols: cols, rows: rows)
+    }
+
+    public func cancelZmodem() {
+        zmodem.cancel()
     }
 
     public func reconnect(password: String? = nil) {

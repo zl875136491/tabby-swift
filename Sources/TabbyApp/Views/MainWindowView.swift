@@ -30,37 +30,59 @@ struct MainWindowView: View {
         configService.activeColorScheme
     }
 
-    private var tabsLocation: TabLocation {
-        configService.config.appearance.tabsLocation
+    private var splitVisibilityBinding: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: {
+                configService.config.appearance.showSidebar ? .all : .detailOnly
+            },
+            set: { newValue in
+                let shouldShow = (newValue != .detailOnly)
+                if configService.config.appearance.showSidebar != shouldShow {
+                    configService.config.appearance.showSidebar = shouldShow
+                }
+            }
+        )
     }
 
     var body: some View {
         ZStack {
-            if configService.config.appearance.vibrancy {
-                VisualEffectBackground(
-                    material: scheme.isDark ? .hudWindow : .underWindowBackground,
-                    blendingMode: .behindWindow
-                )
-                .ignoresSafeArea()
-            } else {
-                scheme.chromeBackground
-                    .ignoresSafeArea()
+            // Primary Workspace: Standard macOS NavigationSplitView
+            NavigationSplitView(columnVisibility: splitVisibilityBinding) {
+                SidebarView(workspace: workspace, configService: configService)
+                    .navigationSplitViewColumnWidth(min: 235, ideal: 268, max: 380)
+            } detail: {
+                VStack(spacing: 0) {
+                    horizontalTabBar
+                    Divider().background(scheme.borderSubtle)
+                    activeTerminalBody
+                }
+                .background(scheme.backgroundRGB.swiftUIColor)
             }
+            .opacity(workspace.isSettingsPresented ? 0 : 1)
+            .allowsHitTesting(!workspace.isSettingsPresented)
 
-            mainContentLayout
+            // Secondary Page: Full Dedicated Settings Page (with Back button)
+            if workspace.isSettingsPresented {
+                SettingsView(configService: configService, workspace: workspace)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(10)
+            }
 
             if workspace.isCommandPaletteOpen {
                 CommandPaletteView(workspace: workspace, configService: configService)
                     .transition(.opacity)
+                    .zIndex(20)
             }
 
             if workspace.isProfileSelectorOpen {
                 ProfileSelectorView(workspace: workspace, configService: configService)
                     .transition(.opacity)
+                    .zIndex(20)
             }
 
             if workspace.renamingTabID != nil {
                 renameTabOverlay
+                    .zIndex(30)
             }
 
             if !workspace.toasts.isEmpty {
@@ -84,10 +106,49 @@ struct MainWindowView: View {
                     }
                 }
                 .padding(.bottom, 20)
+                .zIndex(40)
             }
         }
+        .animation(.easeInOut(duration: 0.18), value: workspace.isSettingsPresented)
         .preferredColorScheme(scheme.isDark ? .dark : .light)
-        .frame(minWidth: 780, minHeight: 460)
+        .frame(minWidth: 860, minHeight: 520)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: { workspace.openNewTab() }) {
+                    Label(l10n.t("toolbar.new_tab"), systemImage: "plus")
+                }
+                .help(l10n.t("toolbar.new_tab"))
+
+                Button(action: { workspace.isProfileSelectorOpen.toggle() }) {
+                    Label(l10n.t("toolbar.profiles"), systemImage: "rectangle.stack.person.crop")
+                }
+                .help(l10n.t("toolbar.profiles"))
+
+                if workspace.activeTerminalController?.profile.type == .ssh {
+                    Button(action: { workspace.toggleSFTPInActivePane() }) {
+                        Label("SFTP", systemImage: "folder.badge.gearshape")
+                    }
+                    .help(l10n.t("toolbar.sftp"))
+
+                    Button(action: { workspace.togglePortForwardsInActivePane() }) {
+                        Label(l10n.t("sidebar.forwards"), systemImage: "arrow.left.arrow.right.circle")
+                    }
+                    .help(l10n.t("forwards.title"))
+                }
+
+                Button(action: { workspace.isCommandPaletteOpen.toggle() }) {
+                    Label(l10n.t("toolbar.command_palette"), systemImage: "command")
+                }
+                .help(l10n.t("toolbar.command_palette"))
+
+                Button(action: {
+                    workspace.isSettingsPresented.toggle()
+                }) {
+                    Label(l10n.t("toolbar.settings"), systemImage: "gearshape")
+                }
+                .help(l10n.t("toolbar.settings"))
+            }
+        }
         .sheet(item: $workspace.editingProfile) { profile in
             ProfileEditorSheet(profile: profile, isNew: workspace.isCreatingProfile) { saved in
                 configService.saveProfile(saved)
@@ -96,83 +157,10 @@ struct MainWindowView: View {
         }
     }
 
-    @ViewBuilder
-    private var mainContentLayout: some View {
-        switch tabsLocation {
-        case .top:
-            VStack(spacing: 0) {
-                horizontalTabBar(isTop: true)
-                Divider().background(scheme.borderSubtle)
-                workspaceWithSidebar
-            }
-        case .bottom:
-            VStack(spacing: 0) {
-                workspaceWithSidebar
-                Divider().background(scheme.borderSubtle)
-                horizontalTabBar(isTop: false)
-            }
-        case .left:
-            HStack(spacing: 0) {
-                verticalTabBar
-                Divider().background(scheme.borderSubtle)
-                workspaceWithSidebar
-            }
-        case .right:
-            HStack(spacing: 0) {
-                workspaceWithSidebar
-                Divider().background(scheme.borderSubtle)
-                verticalTabBar
-            }
-        }
-    }
-
-    /// Persistent collapsible Left Sidebar (Connections / Active Sessions / SSH Keys) + Active Terminal/Settings Area
-    private var workspaceWithSidebar: some View {
+    private var horizontalTabBar: some View {
         HStack(spacing: 0) {
-            if configService.config.appearance.showSidebar {
-                SidebarView(workspace: workspace, configService: configService)
-                    .frame(width: max(210, min(420, CGFloat(configService.config.appearance.sidebarWidth))))
-
-                // Draggable resize handle
-                Rectangle()
-                    .fill(scheme.borderSubtle)
-                    .frame(width: 4)
-                    .contentShape(Rectangle())
-                    .onHover { hovering in
-                        if hovering { NSCursor.resizeLeftRight.push() }
-                        else { NSCursor.pop() }
-                    }
-                    .gesture(
-                        DragGesture(minimumDistance: 1)
-                            .onChanged { value in
-                                let updated = configService.config.appearance.sidebarWidth + Double(value.translation.width)
-                                configService.config.appearance.sidebarWidth = max(210, min(420, updated))
-                            }
-                    )
-            }
-
-            activeTabBody
-        }
-    }
-
-    private func horizontalTabBar(isTop: Bool) -> some View {
-        HStack(spacing: 0) {
-            if isTop {
-                Spacer().frame(width: 74)
-            }
-
-            // Sidebar Toggle Button
-            toolbarIconButton(
-                symbol: "sidebar.left",
-                help: l10n.t("sidebar.toggle"),
-                isHighlighted: configService.config.appearance.showSidebar
-            ) {
-                workspace.toggleSidebar()
-            }
-            .padding(.trailing, 4)
-
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
+                HStack(spacing: 3) {
                     ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { index, tab in
                         TabItemPill(
                             tab: tab,
@@ -192,114 +180,40 @@ struct MainWindowView: View {
                         )
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 8)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 4)
 
-            HStack(spacing: 2) {
-                toolbarIconButton(symbol: "plus", help: l10n.t("toolbar.new_tab")) {
-                    workspace.openNewTab()
-                }
-                toolbarIconButton(symbol: "rectangle.stack.person.crop", help: l10n.t("toolbar.profiles")) {
-                    workspace.isProfileSelectorOpen.toggle()
-                }
-                if workspace.activeTerminalController?.profile.type == .ssh {
-                    toolbarIconButton(
-                        symbol: "folder.badge.gearshape",
-                        help: l10n.t("toolbar.sftp"),
-                        isHighlighted: workspace.activeTerminalController?.isSFTPOpen == true
-                    ) {
-                        workspace.toggleSFTPInActivePane()
-                    }
-                }
-                toolbarIconButton(symbol: "command", help: l10n.t("toolbar.command_palette")) {
-                    workspace.isCommandPaletteOpen.toggle()
-                }
-                toolbarIconButton(symbol: "gearshape", help: l10n.t("toolbar.settings")) {
-                    workspace.openSettingsTab()
-                }
+            Button(action: { workspace.openNewTab() }) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(scheme.foregroundRGB.swiftUIColor.opacity(0.75))
+                    .frame(width: 26, height: 26)
             }
-            .padding(.trailing, 10)
+            .buttonStyle(.plain)
+            .help(l10n.t("toolbar.new_tab"))
+            .padding(.trailing, 8)
         }
-        .frame(height: 38)
-        .background(scheme.chromeBackground.opacity(configService.config.appearance.vibrancy ? 0.55 : 1.0))
-    }
-
-    private var verticalTabBar: some View {
-        VStack(spacing: 4) {
-            Spacer().frame(height: 28)
-            ScrollView {
-                VStack(spacing: 3) {
-                    ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { index, tab in
-                        TabItemPill(
-                            tab: tab,
-                            index: index,
-                            isActive: workspace.activeTabID == tab.id,
-                            scheme: scheme,
-                            isVertical: true,
-                            onSelect: { workspace.activeTabID = tab.id },
-                            onClose: { workspace.closeTab(id: tab.id) },
-                            onRename: {
-                                workspace.activeTabID = tab.id
-                                workspace.beginRenameActiveTab()
-                            },
-                            onDuplicate: {
-                                workspace.activeTabID = tab.id
-                                workspace.duplicateActiveTab()
-                            }
-                        )
-                    }
-                }
-                .padding(.horizontal, 6)
-            }
-            Divider().background(scheme.borderSubtle)
-            HStack(spacing: 8) {
-                toolbarIconButton(symbol: "sidebar.left", help: l10n.t("sidebar.toggle"), isHighlighted: configService.config.appearance.showSidebar) {
-                    workspace.toggleSidebar()
-                }
-                toolbarIconButton(symbol: "plus", help: l10n.t("toolbar.new_tab")) { workspace.openNewTab() }
-                toolbarIconButton(symbol: "rectangle.stack.person.crop", help: l10n.t("toolbar.profiles")) { workspace.isProfileSelectorOpen.toggle() }
-                toolbarIconButton(symbol: "gearshape", help: l10n.t("toolbar.settings")) { workspace.openSettingsTab() }
-            }
-            .padding(.vertical, 6)
-        }
-        .frame(width: 200)
-        .background(scheme.chromeBackground.opacity(configService.config.appearance.vibrancy ? 0.55 : 1.0))
-    }
-
-    private func toolbarIconButton(symbol: String, help: String, isHighlighted: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(isHighlighted ? scheme.accentColor : scheme.foregroundRGB.swiftUIColor.opacity(0.8))
-                .frame(width: 28, height: 26)
-                .background(isHighlighted ? scheme.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-        .help(help)
+        .frame(height: 36)
+        .background(scheme.chromeBackground)
     }
 
     @ViewBuilder
-    private var activeTabBody: some View {
+    private var activeTerminalBody: some View {
         ZStack {
             ForEach(workspace.tabs) { tab in
                 let isSelected = (workspace.activeTabID == tab.id)
-                Group {
-                    switch tab {
-                    case .terminal(let splitState):
-                        SplitContainerView(
-                            tabState: splitState,
-                            workspace: workspace,
-                            configService: configService
-                        )
-                    case .settings:
-                        SettingsView(configService: configService, workspace: workspace)
-                    }
+                if case .terminal(let splitState) = tab {
+                    SplitContainerView(
+                        tabState: splitState,
+                        workspace: workspace,
+                        configService: configService
+                    )
+                    .opacity(isSelected ? 1 : 0)
+                    .allowsHitTesting(isSelected)
+                    .zIndex(isSelected ? 1 : 0)
                 }
-                .opacity(isSelected ? 1 : 0)
-                .allowsHitTesting(isSelected)
-                .zIndex(isSelected ? 1 : 0)
             }
         }
     }
@@ -341,7 +255,6 @@ private struct TabItemPill: View {
     let index: Int
     let isActive: Bool
     let scheme: TerminalColorScheme
-    var isVertical: Bool = false
     let onSelect: () -> Void
     let onClose: () -> Void
     let onRename: () -> Void
@@ -397,8 +310,7 @@ private struct TabItemPill: View {
             }
         }
         .padding(.horizontal, 10)
-        .frame(width: isVertical ? nil : 185, height: 30)
-        .frame(maxWidth: isVertical ? .infinity : 210)
+        .frame(width: 185, height: 28)
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .fill(isActive ? scheme.tabActiveBackground : (ui.isHovered ? scheme.tabInactiveBackground.opacity(1.5) : Color.clear))

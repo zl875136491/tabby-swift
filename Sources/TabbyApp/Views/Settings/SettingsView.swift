@@ -10,6 +10,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case terminal
     case profiles
     case sshKeys
+    case portForwards
     case hotkeys
     case vault
     case configFile
@@ -25,6 +26,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .terminal: return "settings.terminal"
         case .profiles: return "settings.profiles"
         case .sshKeys: return "settings.ssh_keys"
+        case .portForwards: return "forwards.title"
         case .hotkeys: return "settings.hotkeys"
         case .vault: return "settings.vault"
         case .configFile: return "settings.config_file"
@@ -40,6 +42,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .terminal: return "terminal"
         case .profiles: return "server.rack"
         case .sshKeys: return "key.fill"
+        case .portForwards: return "arrow.left.arrow.right.circle"
         case .hotkeys: return "keyboard"
         case .vault: return "lock.shield"
         case .configFile: return "doc.text"
@@ -77,28 +80,59 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            List(SettingsSection.allCases, selection: $ui.selectedSection) { section in
-                Label(l10n.t(section.l10nKey), systemImage: section.icon)
-                    .font(.system(size: 13))
-                    .padding(.vertical, 3)
-                    .tag(section)
+        VStack(spacing: 0) {
+            // Dedicated Secondary Page Header Bar
+            HStack(spacing: 12) {
+                Button(action: { workspace.closeSettings() }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(l10n.t("settings.back"))
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .keyboardShortcut(.escape, modifiers: [])
+
+                Divider().frame(height: 18)
+
+                Image(systemName: "gearshape.fill")
+                    .foregroundColor(scheme.accentColor)
+                Text(l10n.t("tab.settings"))
+                    .font(.system(size: 15, weight: .semibold))
+
+                Spacer()
             }
-            .listStyle(.sidebar)
-            .frame(width: 220)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(scheme.chromeBackground)
 
             Divider().background(scheme.borderSubtle)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    sectionContent
+            HStack(spacing: 0) {
+                List(SettingsSection.allCases, selection: $ui.selectedSection) { section in
+                    Label(l10n.t(section.l10nKey), systemImage: section.icon)
+                        .font(.system(size: 13))
+                        .padding(.vertical, 3)
+                        .tag(section)
                 }
-                .padding(28)
-                .frame(maxWidth: 860, alignment: .leading)
+                .listStyle(.sidebar)
+                .frame(width: 225)
+
+                Divider().background(scheme.borderSubtle)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        sectionContent
+                    }
+                    .padding(28)
+                    .frame(maxWidth: 880, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(scheme.backgroundRGB.swiftUIColor)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(scheme.backgroundRGB.swiftUIColor)
         }
+        .background(scheme.backgroundRGB.swiftUIColor)
         .sheet(item: $ui.editingProfile) { profile in
             ProfileEditorSheet(profile: profile, isNew: ui.isCreatingProfile) { saved in
                 configService.saveProfile(saved)
@@ -122,6 +156,8 @@ struct SettingsView: View {
             profilesSection
         case .sshKeys:
             SSHKeyManagerView(workspace: workspace, scheme: scheme, compact: false)
+        case .portForwards:
+            PortForwardManagerView(workspace: workspace, configService: configService, scheme: scheme, compact: false)
         case .hotkeys:
             hotkeysSection
         case .vault:

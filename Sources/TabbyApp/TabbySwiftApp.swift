@@ -7,23 +7,10 @@ final class TabbyAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.async {
-            for window in NSApp.windows {
-                self.configureWindow(window)
-            }
-        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         ConfigService.shared.config.appearance.lastTabClosesWindow
-    }
-
-    private func configureWindow(_ window: NSWindow) {
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.styleMask.insert(.fullSizeContentView)
-        window.isOpaque = false
-        window.backgroundColor = .clear
     }
 }
 
@@ -38,8 +25,8 @@ struct TabbySwiftApp: App {
         WindowGroup {
             MainWindowView(workspace: workspace, configService: configService)
         }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1240, height: 760)
+        .windowToolbarStyle(.unifiedCompact)
+        .defaultSize(width: 1280, height: 780)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button(l10n.t("menu.settings")) {
