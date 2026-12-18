@@ -122,14 +122,14 @@ struct SettingsView: View {
                         sectionContent
                     }
                     .padding(28)
-                    .frame(maxWidth: 880, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(scheme.backgroundRGB.swiftUIColor)
             }
         }
         .background(scheme.backgroundRGB.swiftUIColor)
-        .frame(minWidth: 860, idealWidth: 940, minHeight: 580, idealHeight: 660)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $ui.editingProfile) { profile in
             ProfileEditorSheet(profile: profile, isNew: ui.isCreatingProfile) { saved in
                 configService.saveProfile(saved)

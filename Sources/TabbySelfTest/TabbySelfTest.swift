@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import TabbyCore
 import TabbyTerminal
 
@@ -203,6 +204,51 @@ struct TabbySelfTest {
         assertEqual(parsedHex?.type, ZmodemHandler.ZRINIT, "Parsed hex ZRINIT header")
         print("  [PASS] ZmodemHandler (CRC-16, ZDLE, ZFILE & Hex header)")
 
-        print("ALL 14/14 TEST SUITES PASSED!")
+        // 15. NativeTerminalView offscreen CoreText rendering verification (ensures ASCII + CJK render visibly in flipped view)
+        let renderCtrl = TerminalController(profile: Profile(type: .local, name: "RenderTest"))
+        renderCtrl.parser.feed(Data("root@nuc:~# ls -la 测试".utf8))
+        let termView = NativeTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 120))
+        termView.controller = renderCtrl
+        termView.colorScheme = .tabbyDefault
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 400,
+            pixelsHigh: 120,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        if let gCtx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = gCtx
+            // Match AppKit flipped coordinate system for isFlipped = true
+            let cg = gCtx.cgContext
+            cg.translateBy(x: 0, y: 120)
+            cg.scaleBy(x: 1, y: -1)
+            termView.draw(termView.bounds)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let bgSample = rep.colorAt(x: 380, y: 100)!
+        var nonBgPixels = 0
+        for y in 6..<30 {
+            for x in 8..<220 {
+                if let px = rep.colorAt(x: x, y: y) {
+                    let dr = abs(px.redComponent - bgSample.redComponent)
+                    let dg = abs(px.greenComponent - bgSample.greenComponent)
+                    let db = abs(px.blueComponent - bgSample.blueComponent)
+                    if dr + dg + db > 0.15 {
+                        nonBgPixels += 1
+                    }
+                }
+            }
+        }
+        assertTrue(nonBgPixels > 150, "Expected visible rendered glyph pixels in row 0, got \(nonBgPixels)")
+        print("  [PASS] NativeTerminalView CoreText glyph rendering (\(nonBgPixels) foreground pixels verified)")
+
+        print("ALL 15/15 TEST SUITES PASSED!")
     }
 }

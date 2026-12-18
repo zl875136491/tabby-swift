@@ -335,14 +335,19 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
                         var glyphs = [CGGlyph](repeating: 0, count: count)
                         let ctFont = font as CTFont
                         if CTFontGetGlyphsForCharacters(ctFont, &asciiChars, &glyphs, count) {
+                            // CTFontDrawGlyphs transforms `positions` through `textMatrix`.
+                            // With flipped NSView (isFlipped = true), set ty = baselineY and d = -1,
+                            // and pass y = 0 so every glyph lands at (x, baselineY) upright.
+                            ctx.textMatrix = CGAffineTransform(a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: baselineY)
                             var positions = [CGPoint](repeating: .zero, count: count)
                             for i in 0..<count {
-                                positions[i] = CGPoint(x: paddingX + CGFloat(asciiCols[i]) * cellWidth, y: baselineY)
+                                positions[i] = CGPoint(x: paddingX + CGFloat(asciiCols[i]) * cellWidth, y: 0)
                             }
                             ctx.setFillColor(fgRGB.cgColor)
                             CTFontDrawGlyphs(ctFont, &glyphs, &positions, count, ctx)
                         } else {
                             // Fallback per-cell CTLine
+                            ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
                             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: fgRGB.nsColor]
                             for i in 0..<count {
                                 let xPos = paddingX + CGFloat(asciiCols[i]) * cellWidth
@@ -366,6 +371,7 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
                         col += count
                     } else {
                         // Single non-ASCII or Wide (CJK/Emoji) character positioned at exact cell col
+                        ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
                         let runCols = isWide ? 2 : 1
                         let xPos = paddingX + CGFloat(col) * cellWidth
                         let attrs: [NSAttributedString.Key: Any] = [

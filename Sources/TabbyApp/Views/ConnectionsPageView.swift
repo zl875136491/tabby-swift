@@ -90,20 +90,20 @@ struct ConnectionsPageView: View {
                         compact: false
                     )
                     .padding(24)
-                    .frame(maxWidth: 920, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             case .keys:
                 ScrollView {
                     SSHKeyManagerView(workspace: workspace, scheme: scheme, compact: false)
                         .padding(24)
-                        .frame(maxWidth: 920, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
         .background(scheme.backgroundRGB.swiftUIColor)
-        .frame(minWidth: 880, idealWidth: 980, minHeight: 580, idealHeight: 660)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $workspace.editingProfile) { profile in
             ProfileEditorSheet(profile: profile, isNew: workspace.isCreatingProfile) { saved in
                 configService.saveProfile(saved)

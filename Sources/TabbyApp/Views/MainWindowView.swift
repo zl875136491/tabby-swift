@@ -21,10 +21,16 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 }
 
+@MainActor
+private final class MainWindowMetrics: ObservableObject {
+    @Published var size: CGSize = CGSize(width: 1280, height: 780)
+}
+
 struct MainWindowView: View {
     @ObservedObject var workspace: WorkspaceStore
     @ObservedObject var configService: ConfigService
     @ObservedObject var l10n: LocalizationService = .shared
+    @StateObject private var windowMetrics = MainWindowMetrics()
 
     private var scheme: TerminalColorScheme {
         configService.activeColorScheme
@@ -149,16 +155,36 @@ struct MainWindowView: View {
                 .help(l10n.t("toolbar.settings"))
             }
         }
-        // Popup Secondary Pages (macOS native modal sheets over the live terminal)
-        .sheet(item: $workspace.activeSecondaryPage) { page in
-            switch page {
-            case .connections:
-                ConnectionsPageView(workspace: workspace, configService: configService)
-                    .preferredColorScheme(scheme.isDark ? .dark : .light)
-            case .settings:
-                SettingsView(configService: configService, workspace: workspace)
-                    .preferredColorScheme(scheme.isDark ? .dark : .light)
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
+                        if proxy.size.width > 100 && proxy.size.height > 100 {
+                            windowMetrics.size = proxy.size
+                        }
+                    }
+                    .onChange(of: proxy.size) { _, newSize in
+                        if newSize.width > 100 && newSize.height > 100 {
+                            windowMetrics.size = newSize
+                        }
+                    }
             }
+        )
+        // Popup Secondary Pages (macOS native modal sheets occupying 95% of main window)
+        .sheet(item: $workspace.activeSecondaryPage) { page in
+            let sheetW = max(800, floor(windowMetrics.size.width * 0.95))
+            let sheetH = max(520, floor(windowMetrics.size.height * 0.95))
+            Group {
+                switch page {
+                case .connections:
+                    ConnectionsPageView(workspace: workspace, configService: configService)
+                        .preferredColorScheme(scheme.isDark ? .dark : .light)
+                case .settings:
+                    SettingsView(configService: configService, workspace: workspace)
+                        .preferredColorScheme(scheme.isDark ? .dark : .light)
+                }
+            }
+            .frame(width: sheetW, height: sheetH)
         }
         .sheet(item: rootEditingProfileBinding) { profile in
             ProfileEditorSheet(profile: profile, isNew: workspace.isCreatingProfile) { saved in

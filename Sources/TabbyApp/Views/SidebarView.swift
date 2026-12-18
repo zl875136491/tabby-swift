@@ -32,24 +32,25 @@ struct SidebarView: View {
                 ForEach(terminalTabs) { tabState in
                     activeTabRow(tabState)
                 }
-
-                // Centered `+` button right below active sessions
-                HStack {
-                    Spacer()
-                    Button(action: { workspace.openConnectionsPage() }) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.secondary)
-                            .frame(width: 34, height: 26)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .help(l10n.t("toolbar.profiles"))
-                    Spacer()
-                }
-                .padding(.vertical, 4)
             }
             .listStyle(.sidebar)
+            .frame(maxHeight: .infinity)
+
+            // Centered `+` button anchored at the bottom of the session list
+            HStack {
+                Spacer()
+                Button(action: { workspace.openConnectionsPage() }) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 44, height: 28)
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .help(l10n.t("toolbar.profiles"))
+                Spacer()
+            }
+            .padding(.vertical, 8)
 
             // Optional Multi-Connection Broadcast Input Bar
             if ui.showBroadcastBar {
