@@ -81,30 +81,26 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Dedicated Secondary Page Header Bar
-            HStack(spacing: 12) {
-                Button(action: { workspace.closeSettings() }) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(l10n.t("settings.back"))
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                }
-                .buttonStyle(.bordered)
-                .keyboardShortcut(.escape, modifiers: [])
-
-                Divider().frame(height: 18)
-
+            // Popup Sheet Header Bar
+            HStack(spacing: 10) {
                 Image(systemName: "gearshape.fill")
                     .foregroundColor(scheme.accentColor)
                 Text(l10n.t("tab.settings"))
                     .font(.system(size: 15, weight: .semibold))
 
                 Spacer()
+
+                Button(action: { workspace.closeSettings() }) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.escape, modifiers: [])
+                .help(l10n.t("action.close"))
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
             .background(scheme.chromeBackground)
 
             Divider().background(scheme.borderSubtle)
@@ -133,6 +129,7 @@ struct SettingsView: View {
             }
         }
         .background(scheme.backgroundRGB.swiftUIColor)
+        .frame(minWidth: 860, idealWidth: 940, minHeight: 580, idealHeight: 660)
         .sheet(item: $ui.editingProfile) { profile in
             ProfileEditorSheet(profile: profile, isNew: ui.isCreatingProfile) { saved in
                 configService.saveProfile(saved)

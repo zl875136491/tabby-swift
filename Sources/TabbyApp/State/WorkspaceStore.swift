@@ -67,9 +67,11 @@ public struct ActiveSessionItem: Identifiable {
     public let controller: TerminalController
 }
 
-public enum SecondaryPageKind: Equatable {
+public enum SecondaryPageKind: String, Identifiable, Equatable {
     case connections
     case settings
+
+    public var id: String { rawValue }
 }
 
 @MainActor

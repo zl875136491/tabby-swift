@@ -35,21 +35,8 @@ struct ConnectionsPageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top Secondary Page Header Bar
+            // Popup Sheet Header Bar
             HStack(spacing: 12) {
-                Button(action: { workspace.closeSecondaryPage() }) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(l10n.t("settings.back"))
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                }
-                .buttonStyle(.bordered)
-                .keyboardShortcut(.escape, modifiers: [])
-
-                Divider().frame(height: 18)
-
                 Image(systemName: "server.rack")
                     .foregroundColor(scheme.accentColor)
                 Text(l10n.t("sidebar.connections"))
@@ -72,10 +59,21 @@ struct ConnectionsPageView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 420)
+                .frame(maxWidth: 380)
+
+                Spacer()
+
+                Button(action: { workspace.closeSecondaryPage() }) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.escape, modifiers: [])
+                .help(l10n.t("action.close"))
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
             .background(scheme.chromeBackground)
 
             Divider().background(scheme.borderSubtle)
@@ -105,6 +103,13 @@ struct ConnectionsPageView: View {
             }
         }
         .background(scheme.backgroundRGB.swiftUIColor)
+        .frame(minWidth: 880, idealWidth: 980, minHeight: 580, idealHeight: 660)
+        .sheet(item: $workspace.editingProfile) { profile in
+            ProfileEditorSheet(profile: profile, isNew: workspace.isCreatingProfile) { saved in
+                configService.saveProfile(saved)
+                workspace.showToast("\(l10n.t("action.save")): \(saved.name)")
+            }
+        }
         .alert(l10n.t("group.new_title"), isPresented: $ui.showingNewGroupAlert) {
             TextField(l10n.t("group.name_placeholder"), text: $ui.newGroupName)
             Button(l10n.t("action.cancel"), role: .cancel) { ui.newGroupName = "" }

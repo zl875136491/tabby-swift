@@ -44,32 +44,31 @@ struct MainWindowView: View {
         )
     }
 
+    /// Only present root-level ProfileEditorSheet when no secondary sheet is open
+    /// (ConnectionsPageView presents its own nested ProfileEditorSheet cleanly).
+    private var rootEditingProfileBinding: Binding<Profile?> {
+        Binding(
+            get: {
+                workspace.activeSecondaryPage == nil ? workspace.editingProfile : nil
+            },
+            set: { newValue in
+                if workspace.activeSecondaryPage == nil {
+                    workspace.editingProfile = newValue
+                }
+            }
+        )
+    }
+
     var body: some View {
         ZStack {
             // Primary Workspace: Standard macOS NavigationSplitView
-            // Sidebar shows ONLY active connections; Detail shows active terminal directly.
+            // Always visible underneath popup sheets!
             NavigationSplitView(columnVisibility: splitVisibilityBinding) {
                 SidebarView(workspace: workspace, configService: configService)
                     .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 340)
             } detail: {
                 activeTerminalBody
                     .background(scheme.backgroundRGB.swiftUIColor)
-            }
-            .opacity(workspace.activeSecondaryPage == nil ? 1 : 0)
-            .allowsHitTesting(workspace.activeSecondaryPage == nil)
-
-            // Secondary Page 1: Dedicated Connections / Profiles / Port Forwards / SSH Keys Page (opened via `+`)
-            if workspace.activeSecondaryPage == .connections {
-                ConnectionsPageView(workspace: workspace, configService: configService)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                    .zIndex(10)
-            }
-
-            // Secondary Page 2: Dedicated Full Settings Page
-            if workspace.activeSecondaryPage == .settings {
-                SettingsView(configService: configService, workspace: workspace)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                    .zIndex(10)
             }
 
             if workspace.isCommandPaletteOpen {
@@ -113,25 +112,19 @@ struct MainWindowView: View {
                 .zIndex(40)
             }
         }
-        .animation(.easeInOut(duration: 0.16), value: workspace.activeSecondaryPage)
         .preferredColorScheme(scheme.isDark ? .dark : .light)
         .frame(minWidth: 860, minHeight: 520)
         .navigationTitle(workspace.activeSplitTab?.displayTitle ?? "TabbySwift")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: {
-                    if workspace.activeSecondaryPage == .connections {
-                        workspace.closeSecondaryPage()
-                    } else {
-                        workspace.openConnectionsPage()
-                    }
+                    workspace.openConnectionsPage()
                 }) {
                     Label(l10n.t("sidebar.connections"), systemImage: "plus")
                 }
                 .help(l10n.t("toolbar.profiles"))
 
-                if workspace.activeSecondaryPage == nil,
-                   workspace.activeTerminalController?.profile.type == .ssh {
+                if workspace.activeTerminalController?.profile.type == .ssh {
                     Button(action: { workspace.toggleSFTPInActivePane() }) {
                         Label("SFTP", systemImage: "folder.badge.gearshape")
                     }
@@ -149,18 +142,25 @@ struct MainWindowView: View {
                 .help(l10n.t("toolbar.command_palette"))
 
                 Button(action: {
-                    if workspace.activeSecondaryPage == .settings {
-                        workspace.closeSecondaryPage()
-                    } else {
-                        workspace.openSettingsTab()
-                    }
+                    workspace.openSettingsTab()
                 }) {
                     Label(l10n.t("toolbar.settings"), systemImage: "gearshape")
                 }
                 .help(l10n.t("toolbar.settings"))
             }
         }
-        .sheet(item: $workspace.editingProfile) { profile in
+        // Popup Secondary Pages (macOS native modal sheets over the live terminal)
+        .sheet(item: $workspace.activeSecondaryPage) { page in
+            switch page {
+            case .connections:
+                ConnectionsPageView(workspace: workspace, configService: configService)
+                    .preferredColorScheme(scheme.isDark ? .dark : .light)
+            case .settings:
+                SettingsView(configService: configService, workspace: workspace)
+                    .preferredColorScheme(scheme.isDark ? .dark : .light)
+            }
+        }
+        .sheet(item: rootEditingProfileBinding) { profile in
             ProfileEditorSheet(profile: profile, isNew: workspace.isCreatingProfile) { saved in
                 configService.saveProfile(saved)
                 workspace.showToast("\(l10n.t("action.save")): \(saved.name)")
