@@ -10,6 +10,7 @@ private final class ProfileSelectorUIState: ObservableObject {
 struct ProfileSelectorView: View {
     @ObservedObject var workspace: WorkspaceStore
     @ObservedObject var configService: ConfigService
+    @ObservedObject private var i18n = LocalizationService.shared
 
     @StateObject private var ui = ProfileSelectorUIState()
     @FocusState private var isFocused: Bool
@@ -50,7 +51,7 @@ struct ProfileSelectorView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
                         .foregroundColor(.secondary)
-                    TextField("Search profiles or quick connect (e.g. user@host:22, telnet host:23)...", text: $ui.query)
+                    TextField(i18n.t("selector.placeholder"), text: $ui.query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14))
                         .focused($isFocused)
@@ -77,9 +78,9 @@ struct ProfileSelectorView: View {
                                     .foregroundColor(.green)
                                     .frame(width: 22)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Quick Connect: \(ui.query)")
+                                    Text("\(i18n.t("selector.quick_connect")): \(ui.query)")
                                         .font(.system(size: 13, weight: .semibold))
-                                    Text("Press Enter to connect via SSH / Telnet / Serial")
+                                    Text(i18n.t("selector.quick_connect_sub"))
                                         .font(.system(size: 11))
                                         .foregroundColor(.secondary)
                                 }

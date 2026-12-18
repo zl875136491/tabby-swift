@@ -12,6 +12,7 @@ struct TerminalPaneView: View {
     @ObservedObject var tabState: SplitTabState
     @ObservedObject var workspace: WorkspaceStore
     @ObservedObject var configService: ConfigService
+    @ObservedObject private var i18n = LocalizationService.shared
     let isFocused: Bool
     let showBorder: Bool
 
@@ -25,12 +26,10 @@ struct TerminalPaneView: View {
         HStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: 0) {
-                    // Serial quick-controls bar if Serial profile
                     if controller.profile.type == .serial {
                         serialStatusBar
                     }
 
-                    // CoreText High-Performance Terminal View
                     TerminalViewRepresentable(
                         controller: controller,
                         colorScheme: scheme,
@@ -60,20 +59,17 @@ struct TerminalPaneView: View {
                         }
                     )
 
-                    // Disconnected / Failed Session Banner
                     if !controller.sessionState.isAlive && controller.sessionState != .idle {
                         sessionEndedBanner
                     }
                 }
 
-                // Visual Bell Flash
                 if ui.showBellFlash {
                     Color.white.opacity(0.14)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
 
-                // Floating Search Bar (⌘-F)
                 if controller.isSearchVisible {
                     searchOverlay
                         .padding(10)
@@ -88,7 +84,6 @@ struct TerminalPaneView: View {
                 }
             }
 
-            // SFTP Browser Drawer for SSH sessions
             if controller.isSFTPOpen, controller.profile.type == .ssh, let sshOpts = controller.profile.sshOptions {
                 Divider().background(scheme.borderSubtle)
                 SFTPBrowserView(
@@ -113,7 +108,7 @@ struct TerminalPaneView: View {
                 .foregroundColor(.secondary)
                 .font(.system(size: 12))
 
-            TextField("Find in terminal...", text: $controller.searchQuery)
+            TextField(i18n.t("terminal.find_placeholder"), text: $controller.searchQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .frame(width: 180)
@@ -184,7 +179,7 @@ struct TerminalPaneView: View {
                 controller.sendData(Data([0x03]))
             }
             .controlSize(.small)
-            Button("Reconnect") {
+            Button(i18n.t("action.reconnect")) {
                 controller.reconnect()
             }
             .controlSize(.small)
@@ -200,25 +195,25 @@ struct TerminalPaneView: View {
             case .closed(let code):
                 Image(systemName: "info.circle.fill")
                     .foregroundColor(.orange)
-                Text(code != nil ? "Session closed (exit code \(code!))" : "Session closed")
+                Text(code != nil ? "\(i18n.t("terminal.session_closed")) (\(i18n.t("terminal.exit_code")) \(code!))" : i18n.t("terminal.session_closed"))
                     .font(.system(size: 12, weight: .medium))
             case .failed(let msg):
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundColor(.red)
-                Text("Connection failed: \(msg)")
+                Text("\(i18n.t("terminal.conn_failed")): \(msg)")
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
             default:
                 EmptyView()
             }
             Spacer()
-            Button("Reconnect") {
+            Button(i18n.t("action.reconnect")) {
                 controller.reconnect()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
 
-            Button("Close Pane") {
+            Button(i18n.t("action.close_pane")) {
                 workspace.closePane(id: controller.id, in: tabState)
             }
             .controlSize(.small)

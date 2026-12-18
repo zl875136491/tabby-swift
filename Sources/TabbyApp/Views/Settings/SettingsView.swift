@@ -4,25 +4,42 @@ import TabbyCore
 import TabbyTerminal
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case application = "Application"
-    case appearance = "Appearance"
-    case colorScheme = "Color Scheme"
-    case terminal = "Terminal"
-    case profiles = "Profiles & Connections"
-    case hotkeys = "Hotkeys"
-    case vault = "Vault"
-    case configFile = "Config File"
-    case about = "About"
+    case application
+    case appearance
+    case colorScheme
+    case terminal
+    case profiles
+    case sshKeys
+    case hotkeys
+    case vault
+    case configFile
+    case about
 
     var id: String { rawValue }
 
+    var l10nKey: String {
+        switch self {
+        case .application: return "settings.application"
+        case .appearance: return "settings.appearance"
+        case .colorScheme: return "settings.color_scheme"
+        case .terminal: return "settings.terminal"
+        case .profiles: return "settings.profiles"
+        case .sshKeys: return "settings.ssh_keys"
+        case .hotkeys: return "settings.hotkeys"
+        case .vault: return "settings.vault"
+        case .configFile: return "settings.config_file"
+        case .about: return "settings.about"
+        }
+    }
+
     var icon: String {
         switch self {
-        case .application: return "app.badge"
+        case .application: return "globe"
         case .appearance: return "paintbrush"
         case .colorScheme: return "paintpalette"
         case .terminal: return "terminal"
-        case .profiles: return "person.crop.rectangle.stack"
+        case .profiles: return "server.rack"
+        case .sshKeys: return "key.fill"
         case .hotkeys: return "keyboard"
         case .vault: return "lock.shield"
         case .configFile: return "doc.text"
@@ -33,7 +50,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 @MainActor
 private final class SettingsUIState: ObservableObject {
-    @Published var selectedSection: SettingsSection = .appearance
+    @Published var selectedSection: SettingsSection = .application
     @Published var schemeSearch: String = ""
     @Published var hotkeySearch: String = ""
     @Published var rawConfigText: String = ""
@@ -52,6 +69,7 @@ struct SettingsView: View {
     @ObservedObject var configService: ConfigService
     @ObservedObject var workspace: WorkspaceStore
     @ObservedObject var vaultService: VaultService = .shared
+    @ObservedObject var l10n: LocalizationService = .shared
     @StateObject private var ui = SettingsUIState()
 
     private var scheme: TerminalColorScheme {
@@ -61,7 +79,7 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             List(SettingsSection.allCases, selection: $ui.selectedSection) { section in
-                Label(section.rawValue, systemImage: section.icon)
+                Label(l10n.t(section.l10nKey), systemImage: section.icon)
                     .font(.system(size: 13))
                     .padding(.vertical, 3)
                     .tag(section)
@@ -76,7 +94,7 @@ struct SettingsView: View {
                     sectionContent
                 }
                 .padding(28)
-                .frame(maxWidth: 820, alignment: .leading)
+                .frame(maxWidth: 860, alignment: .leading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(scheme.backgroundRGB.swiftUIColor)
@@ -84,7 +102,7 @@ struct SettingsView: View {
         .sheet(item: $ui.editingProfile) { profile in
             ProfileEditorSheet(profile: profile, isNew: ui.isCreatingProfile) { saved in
                 configService.saveProfile(saved)
-                workspace.showToast("Saved profile \"\(saved.name)\"")
+                workspace.showToast("\(l10n.t("action.save")): \(saved.name)")
             }
         }
     }
@@ -102,6 +120,8 @@ struct SettingsView: View {
             terminalSection
         case .profiles:
             profilesSection
+        case .sshKeys:
+            SSHKeyManagerView(workspace: workspace, scheme: scheme, compact: false)
         case .hotkeys:
             hotkeysSection
         case .vault:
@@ -115,34 +135,54 @@ struct SettingsView: View {
 
     private var applicationSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Application").font(.title2.bold())
+            Text(l10n.t("settings.application")).font(.title2.bold())
 
-            GroupBox("General") {
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle("Recover tabs on startup", isOn: $configService.config.recoverTabs)
-                    Toggle("Close window when last tab closes", isOn: $configService.config.appearance.lastTabClosesWindow)
-                    Toggle("Import ~/.ssh/config hosts automatically", isOn: $configService.config.ssh.importOpenSSHConfig)
-                    Toggle("Show built-in macOS shells", isOn: $configService.config.terminal.showBuiltinProfiles)
-                }
-                .padding(8)
-            }
-
-            GroupBox("Migration from Electron Tabby") {
+            GroupBox(l10n.t("settings.language")) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Import settings from Tabby config.yaml")
-                            .font(.headline)
-                        Text("Reads font family and size from ~/Library/Application Support/tabby/config.yaml")
+                        Text(l10n.t("settings.language")).font(.headline)
+                        Text(l10n.t("settings.language_desc"))
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
                     Spacer()
-                    Button("Import Now") {
+                    Picker("", selection: $configService.config.language) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Text(lang.displayName).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
+                .padding(8)
+            }
+
+            GroupBox(l10n.t("settings.general")) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(l10n.t("settings.show_sidebar_startup"), isOn: $configService.config.appearance.showSidebar)
+                    Toggle(l10n.t("settings.recover_tabs"), isOn: $configService.config.recoverTabs)
+                    Toggle(l10n.t("settings.last_tab_closes"), isOn: $configService.config.appearance.lastTabClosesWindow)
+                    Toggle(l10n.t("settings.import_ssh_config"), isOn: $configService.config.ssh.importOpenSSHConfig)
+                    Toggle(l10n.t("settings.show_builtin_shells"), isOn: $configService.config.terminal.showBuiltinProfiles)
+                }
+                .padding(8)
+            }
+
+            GroupBox(l10n.t("settings.migration")) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(l10n.t("settings.migration")).font(.headline)
+                        Text(l10n.t("settings.migration_desc"))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button(l10n.t("settings.import_now")) {
                         let count = configService.importFromElectronTabbyYAML()
                         if count > 0 {
-                            workspace.showToast("Imported \(count) settings from Tabby config.yaml")
+                            workspace.showToast("已导入 \(count) 项 Tabby 配置")
                         } else {
-                            workspace.showToast("No Electron Tabby config.yaml found", isError: true)
+                            workspace.showToast("未找到原版 Tabby config.yaml", isError: true)
                         }
                     }
                 }
@@ -153,12 +193,12 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Appearance").font(.title2.bold())
+            Text(l10n.t("settings.appearance")).font(.title2.bold())
 
-            GroupBox("Typography") {
+            GroupBox(l10n.t("settings.typography")) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Font Family").frame(width: 140, alignment: .leading)
+                        Text(l10n.t("settings.font_family")).frame(width: 140, alignment: .leading)
                         Picker("", selection: $configService.config.terminal.fontFamily) {
                             ForEach(availableMonospaceFonts(), id: \.self) { font in
                                 Text(font).tag(font)
@@ -169,14 +209,14 @@ struct SettingsView: View {
                     }
 
                     HStack {
-                        Text("Font Size: \(Int(configService.config.terminal.fontSize)) pt")
+                        Text("\(l10n.t("settings.font_size")): \(Int(configService.config.terminal.fontSize)) pt")
                             .frame(width: 140, alignment: .leading)
                         Slider(value: $configService.config.terminal.fontSize, in: 9...32, step: 1)
                             .frame(width: 240)
                     }
 
                     HStack {
-                        Text(String(format: "Line Height: %.2f", configService.config.terminal.lineHeight))
+                        Text(String(format: "%@: %.2f", l10n.t("settings.line_height"), configService.config.terminal.lineHeight))
                             .frame(width: 140, alignment: .leading)
                         Slider(value: $configService.config.terminal.lineHeight, in: 1.0...1.6, step: 0.05)
                             .frame(width: 240)
@@ -185,10 +225,10 @@ struct SettingsView: View {
                 .padding(8)
             }
 
-            GroupBox("Cursor & Window") {
+            GroupBox(l10n.t("settings.cursor_window")) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Cursor Shape").frame(width: 140, alignment: .leading)
+                        Text(l10n.t("settings.cursor_shape")).frame(width: 140, alignment: .leading)
                         Picker("", selection: $configService.config.terminal.cursorShape) {
                             ForEach(CursorShape.allCases, id: \.self) { shape in
                                 Text(shape.displayName).tag(shape)
@@ -198,10 +238,10 @@ struct SettingsView: View {
                         .frame(width: 280)
                     }
 
-                    Toggle("Blink cursor", isOn: $configService.config.terminal.cursorBlink)
+                    Toggle(l10n.t("settings.cursor_blink"), isOn: $configService.config.terminal.cursorBlink)
 
                     HStack {
-                        Text("Tabs Location").frame(width: 140, alignment: .leading)
+                        Text(l10n.t("settings.tabs_location")).frame(width: 140, alignment: .leading)
                         Picker("", selection: $configService.config.appearance.tabsLocation) {
                             ForEach(TabLocation.allCases, id: \.self) { loc in
                                 Text(loc.displayName).tag(loc)
@@ -211,10 +251,10 @@ struct SettingsView: View {
                         .frame(width: 280)
                     }
 
-                    Toggle("macOS Vibrancy (Frosted Glass)", isOn: $configService.config.appearance.vibrancy)
+                    Toggle(l10n.t("settings.vibrancy"), isOn: $configService.config.appearance.vibrancy)
 
                     HStack {
-                        Text("Opacity: \(Int(configService.config.appearance.opacity * 100))%")
+                        Text("\(l10n.t("settings.opacity")): \(Int(configService.config.appearance.opacity * 100))%")
                             .frame(width: 140, alignment: .leading)
                         Slider(value: $configService.config.appearance.opacity, in: 0.45...1.0, step: 0.05)
                             .frame(width: 240)
@@ -229,10 +269,10 @@ struct SettingsView: View {
         let filtered = ColorSchemeRegistry.shared.search(ui.schemeSearch)
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Color Scheme (\(ColorSchemeRegistry.shared.schemes.count) built-in)")
+                Text("\(l10n.t("settings.color_scheme")) (\(ColorSchemeRegistry.shared.schemes.count))")
                     .font(.title2.bold())
                 Spacer()
-                TextField("Filter color schemes...", text: $ui.schemeSearch)
+                TextField(l10n.t("settings.filter_schemes"), text: $ui.schemeSearch)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 240)
             }
@@ -283,11 +323,11 @@ struct SettingsView: View {
                 Text("user@macbook").foregroundColor(palette[2].swiftUIColor).bold()
                 Text("~/projects/tabby-swift").foregroundColor(palette[4].swiftUIColor).bold()
                 Text("git:(main)").foregroundColor(palette[1].swiftUIColor)
-                Text("swift build -c release").foregroundColor(s.foregroundRGB.swiftUIColor)
+                Text("ssh prod-server").foregroundColor(s.foregroundRGB.swiftUIColor)
             }
             HStack(spacing: 6) {
-                Text("Building for production...").foregroundColor(palette[6].swiftUIColor)
-                Text("[ARM64 Native • 120Hz CoreText]").foregroundColor(palette[3].swiftUIColor)
+                Text("Connected via Native ARM64").foregroundColor(palette[6].swiftUIColor)
+                Text("[120Hz CoreText • SFTP Ready]").foregroundColor(palette[3].swiftUIColor)
             }
             HStack(spacing: 4) {
                 ForEach(0..<16, id: \.self) { i in
@@ -307,19 +347,19 @@ struct SettingsView: View {
 
     private var terminalSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Terminal").font(.title2.bold())
+            Text(l10n.t("settings.terminal")).font(.title2.bold())
 
-            GroupBox("Behavior") {
+            GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Scrollback Lines").frame(width: 160, alignment: .leading)
+                        Text(l10n.t("settings.scrollback")).frame(width: 180, alignment: .leading)
                         TextField("", value: $configService.config.terminal.scrollbackLines, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 120)
                     }
 
                     HStack {
-                        Text("Terminal Bell").frame(width: 160, alignment: .leading)
+                        Text(l10n.t("settings.bell")).frame(width: 180, alignment: .leading)
                         Picker("", selection: $configService.config.terminal.bell) {
                             ForEach(BellMode.allCases, id: \.self) { mode in
                                 Text(mode.displayName).tag(mode)
@@ -330,7 +370,7 @@ struct SettingsView: View {
                     }
 
                     HStack {
-                        Text("Option Key as Meta").frame(width: 160, alignment: .leading)
+                        Text(l10n.t("settings.alt_is_meta")).frame(width: 180, alignment: .leading)
                         Picker("", selection: $configService.config.terminal.altIsMeta) {
                             ForEach(OptionAsMetaMode.allCases, id: \.self) { mode in
                                 Text(mode.displayName).tag(mode)
@@ -340,11 +380,11 @@ struct SettingsView: View {
                         .frame(width: 260)
                     }
 
-                    Toggle("Copy text automatically on selection", isOn: $configService.config.terminal.copyOnSelect)
-                    Toggle("Paste on middle click", isOn: $configService.config.terminal.pasteOnMiddleClick)
-                    Toggle("Bracketed paste mode", isOn: $configService.config.terminal.bracketedPaste)
-                    Toggle("Cmd+Click URLs & file paths (Linkifier)", isOn: $configService.config.terminal.linkifyEnabled)
-                    Toggle("Auto-fill sudo password from Vault", isOn: $configService.config.terminal.autoSudoPassword)
+                    Toggle(l10n.t("settings.copy_on_select"), isOn: $configService.config.terminal.copyOnSelect)
+                    Toggle(l10n.t("settings.paste_middle"), isOn: $configService.config.terminal.pasteOnMiddleClick)
+                    Toggle(l10n.t("settings.bracketed_paste"), isOn: $configService.config.terminal.bracketedPaste)
+                    Toggle(l10n.t("settings.linkify"), isOn: $configService.config.terminal.linkifyEnabled)
+                    Toggle(l10n.t("settings.auto_sudo"), isOn: $configService.config.terminal.autoSudoPassword)
                 }
                 .padding(8)
             }
@@ -354,22 +394,22 @@ struct SettingsView: View {
     private var profilesSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Profiles & Connections").font(.title2.bold())
+                Text(l10n.t("settings.profiles")).font(.title2.bold())
                 Spacer()
-                Menu("+ New Profile") {
-                    Button("SSH Connection") {
+                Menu("+ \(l10n.t("sidebar.new_profile"))") {
+                    Button("SSH") {
                         ui.isCreatingProfile = true
-                        ui.editingProfile = Profile(type: .ssh, name: "New SSH Server", disableDynamicTitle: true, sshOptions: SSHProfileOptions())
+                        ui.editingProfile = Profile(type: .ssh, name: "New SSH", disableDynamicTitle: true, sshOptions: SSHProfileOptions())
                     }
                     Button("Local Shell") {
                         ui.isCreatingProfile = true
-                        ui.editingProfile = Profile(type: .local, name: "Custom Shell", localOptions: LocalProfileOptions())
+                        ui.editingProfile = Profile(type: .local, name: "Local Shell", localOptions: LocalProfileOptions())
                     }
-                    Button("Telnet Connection") {
+                    Button("Telnet") {
                         ui.isCreatingProfile = true
                         ui.editingProfile = Profile(type: .telnet, name: "New Telnet", telnetOptions: TelnetProfileOptions())
                     }
-                    Button("Serial Port") {
+                    Button("Serial") {
                         ui.isCreatingProfile = true
                         let firstPort = SerialSession.availablePorts().first ?? "/dev/cu.usbserial"
                         ui.editingProfile = Profile(type: .serial, name: "New Serial", serialOptions: SerialProfileOptions(portPath: firstPort))
@@ -379,9 +419,9 @@ struct SettingsView: View {
                 .fixedSize()
             }
 
-            GroupBox("Saved Profiles (\(configService.config.profiles.count))") {
+            GroupBox("\(l10n.t("settings.saved_profiles")) (\(configService.config.profiles.count))") {
                 if configService.config.profiles.isEmpty {
-                    Text("No custom profiles yet. Click \"+ New Profile\" to add SSH, Telnet, Serial, or Local Shell profiles.")
+                    Text(l10n.t("sidebar.no_connections"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .padding(12)
@@ -397,9 +437,9 @@ struct SettingsView: View {
                                     Text(profile.subtitle).font(.system(size: 11, design: .monospaced)).foregroundColor(.secondary)
                                 }
                                 Spacer()
-                                Button("Launch") { workspace.openNewTab(profile: profile) }
+                                Button(l10n.t("action.connect")) { workspace.openNewTab(profile: profile) }
                                     .controlSize(.small)
-                                Button("Edit") {
+                                Button(l10n.t("action.edit")) {
                                     ui.isCreatingProfile = false
                                     ui.editingProfile = profile
                                 }
@@ -421,7 +461,7 @@ struct SettingsView: View {
 
             let sshConfigProfiles = SSHConfigParser.parseDefaultConfig()
             if !sshConfigProfiles.isEmpty {
-                GroupBox("Imported from ~/.ssh/config (\(sshConfigProfiles.count))") {
+                GroupBox("\(l10n.t("sidebar.group.ssh_config")) (\(sshConfigProfiles.count))") {
                     VStack(spacing: 6) {
                         ForEach(sshConfigProfiles) { profile in
                             HStack {
@@ -431,7 +471,7 @@ struct SettingsView: View {
                                     Text(profile.subtitle).font(.system(size: 11, design: .monospaced)).foregroundColor(.secondary)
                                 }
                                 Spacer()
-                                Button("Connect") { workspace.openNewTab(profile: profile) }
+                                Button(l10n.t("action.connect")) { workspace.openNewTab(profile: profile) }
                                     .controlSize(.small)
                             }
                             .padding(.vertical, 2)
@@ -451,9 +491,9 @@ struct SettingsView: View {
         }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Hotkeys (macOS)").font(.title2.bold())
+                Text(l10n.t("settings.hotkeys")).font(.title2.bold())
                 Spacer()
-                TextField("Search hotkeys...", text: $ui.hotkeySearch)
+                TextField(l10n.t("settings.search_hotkeys"), text: $ui.hotkeySearch)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
@@ -488,8 +528,8 @@ struct SettingsView: View {
 
     private var vaultSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Encrypted Vault (AES-256-GCM)").font(.title2.bold())
-            Text("Securely store SSH passwords and sudo credentials encrypted with PBKDF2-HMAC-SHA256 + AES-256-GCM.")
+            Text(l10n.t("settings.vault_title")).font(.title2.bold())
+            Text(l10n.t("settings.vault_desc"))
                 .font(.caption)
                 .foregroundColor(.secondary)
 
@@ -500,15 +540,14 @@ struct SettingsView: View {
             if !vaultService.isEnabled {
                 GroupBox("Enable Vault") {
                     HStack {
-                        SecureField("Choose master passphrase...", text: $ui.vaultPassphrase)
+                        SecureField("Master passphrase...", text: $ui.vaultPassphrase)
                             .textFieldStyle(.roundedBorder)
-                        Button("Enable Vault") {
+                        Button("Enable") {
                             guard !ui.vaultPassphrase.isEmpty else { return }
                             do {
                                 try vaultService.enable(passphrase: ui.vaultPassphrase)
                                 ui.vaultPassphrase = ""
                                 ui.vaultError = nil
-                                workspace.showToast("Encrypted Vault enabled")
                             } catch {
                                 ui.vaultError = error.localizedDescription
                             }
@@ -520,7 +559,7 @@ struct SettingsView: View {
             } else if !vaultService.isUnlocked {
                 GroupBox("Vault Locked") {
                     HStack {
-                        SecureField("Enter master passphrase to unlock...", text: $ui.vaultPassphrase)
+                        SecureField("Passphrase...", text: $ui.vaultPassphrase)
                             .textFieldStyle(.roundedBorder)
                         Button("Unlock") {
                             do {
@@ -537,11 +576,10 @@ struct SettingsView: View {
                 }
             } else {
                 HStack {
-                    Label("Vault Unlocked", systemImage: "lock.open.fill")
-                        .foregroundColor(.green)
+                    Label("Vault Unlocked", systemImage: "lock.open.fill").foregroundColor(.green)
                     Spacer()
-                    Button("Lock Vault") { vaultService.lock() }
-                    Button("Disable Vault", role: .destructive) { vaultService.disable() }
+                    Button("Lock") { vaultService.lock() }
+                    Button("Disable", role: .destructive) { vaultService.disable() }
                 }
 
                 GroupBox("Add Secret") {
@@ -554,11 +592,11 @@ struct SettingsView: View {
                         .labelsHidden()
                         .frame(width: 130)
 
-                        TextField("Key (e.g. user@host:22 or sudo)", text: $ui.newSecretKey)
+                        TextField("user@host:22 / sudo", text: $ui.newSecretKey)
                             .textFieldStyle(.roundedBorder)
-                        SecureField("Secret value", text: $ui.newSecretValue)
+                        SecureField("Secret", text: $ui.newSecretValue)
                             .textFieldStyle(.roundedBorder)
-                        Button("Add") {
+                        Button(l10n.t("action.save")) {
                             guard !ui.newSecretKey.isEmpty && !ui.newSecretValue.isEmpty else { return }
                             try? vaultService.addOrUpdateSecret(type: ui.newSecretType, key: ui.newSecretKey, value: ui.newSecretValue)
                             ui.newSecretKey = ""
@@ -568,7 +606,7 @@ struct SettingsView: View {
                     .padding(8)
                 }
 
-                GroupBox("Stored Secrets (\(vaultService.secrets.count))") {
+                GroupBox("Secrets (\(vaultService.secrets.count))") {
                     VStack(spacing: 6) {
                         ForEach(vaultService.secrets) { secret in
                             HStack {
@@ -598,16 +636,16 @@ struct SettingsView: View {
     private var configFileSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Config File").font(.title2.bold())
+                Text(l10n.t("settings.config_file")).font(.title2.bold())
                 Spacer()
-                Button("Reveal in Finder") {
+                Button(l10n.t("settings.reveal_finder")) {
                     NSWorkspace.shared.activateFileViewerSelecting([configService.configFileURL])
                 }
-                Button("Save & Apply") {
+                Button(l10n.t("settings.save_apply")) {
                     do {
                         try configService.applyRawJSON(ui.rawConfigText)
                         ui.rawConfigError = nil
-                        workspace.showToast("Configuration saved")
+                        workspace.showToast(l10n.t("action.save"))
                     } catch {
                         ui.rawConfigError = error.localizedDescription
                     }
@@ -640,26 +678,13 @@ struct SettingsView: View {
                     .font(.system(size: 44))
                     .foregroundColor(scheme.accentColor)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("TabbySwift")
-                        .font(.title.bold())
-                    Text("Native macOS Apple Silicon (ARM64) Terminal Emulator")
+                    Text("TabbySwift").font(.title.bold())
+                    Text("macOS Apple Silicon (ARM64) 原生高速终端与 SSH 管理器")
                         .foregroundColor(.secondary)
-                    Text("Version 1.0.0 • Pure Swift 6 • AppKit + CoreText + SwiftUI")
+                    Text("Version 1.1.0 • Swift 6 • AppKit + CoreText + SwiftUI")
                         .font(.caption.monospaced())
                         .foregroundColor(.secondary)
                 }
-            }
-
-            GroupBox("Native Architecture Highlights") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Zero Electron / Zero Chromium — Native ARM64 binary", systemImage: "bolt.fill")
-                    Label("120Hz ProMotion CoreText renderer with batched glyph & background runs", systemImage: "cpu")
-                    Label("Direct Darwin forkpty() + DispatchSourceRead non-blocking PTY I/O", systemImage: "terminal")
-                    Label("Built-in SSH + SFTP browser, RFC 854 Telnet (Network.framework), and Native Serial", systemImage: "network")
-                    Label("191 bundled Tabby community color schemes + AES-256-GCM CryptoKit Vault", systemImage: "lock.shield")
-                }
-                .font(.system(size: 13))
-                .padding(8)
             }
         }
     }

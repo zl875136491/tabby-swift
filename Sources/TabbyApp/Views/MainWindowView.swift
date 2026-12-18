@@ -24,6 +24,7 @@ struct VisualEffectBackground: NSViewRepresentable {
 struct MainWindowView: View {
     @ObservedObject var workspace: WorkspaceStore
     @ObservedObject var configService: ConfigService
+    @ObservedObject var l10n: LocalizationService = .shared
 
     private var scheme: TerminalColorScheme {
         configService.activeColorScheme
@@ -35,7 +36,6 @@ struct MainWindowView: View {
 
     var body: some View {
         ZStack {
-            // Vibrancy or solid chrome background
             if configService.config.appearance.vibrancy {
                 VisualEffectBackground(
                     material: scheme.isDark ? .hudWindow : .underWindowBackground,
@@ -47,10 +47,8 @@ struct MainWindowView: View {
                     .ignoresSafeArea()
             }
 
-            // Main Layout respecting Tab Location (top / bottom / left / right)
             mainContentLayout
 
-            // Floating Overlays (Command Palette, Profile Selector, Rename Sheet, Toasts)
             if workspace.isCommandPaletteOpen {
                 CommandPaletteView(workspace: workspace, configService: configService)
                     .transition(.opacity)
@@ -65,7 +63,6 @@ struct MainWindowView: View {
                 renameTabOverlay
             }
 
-            // Toast stack
             if !workspace.toasts.isEmpty {
                 VStack(spacing: 6) {
                     Spacer()
@@ -90,7 +87,13 @@ struct MainWindowView: View {
             }
         }
         .preferredColorScheme(scheme.isDark ? .dark : .light)
-        .frame(minWidth: 680, minHeight: 420)
+        .frame(minWidth: 780, minHeight: 460)
+        .sheet(item: $workspace.editingProfile) { profile in
+            ProfileEditorSheet(profile: profile, isNew: workspace.isCreatingProfile) { saved in
+                configService.saveProfile(saved)
+                workspace.showToast("\(l10n.t("action.save")): \(saved.name)")
+            }
+        }
     }
 
     @ViewBuilder
@@ -100,11 +103,11 @@ struct MainWindowView: View {
             VStack(spacing: 0) {
                 horizontalTabBar(isTop: true)
                 Divider().background(scheme.borderSubtle)
-                activeTabBody
+                workspaceWithSidebar
             }
         case .bottom:
             VStack(spacing: 0) {
-                activeTabBody
+                workspaceWithSidebar
                 Divider().background(scheme.borderSubtle)
                 horizontalTabBar(isTop: false)
             }
@@ -112,25 +115,61 @@ struct MainWindowView: View {
             HStack(spacing: 0) {
                 verticalTabBar
                 Divider().background(scheme.borderSubtle)
-                activeTabBody
+                workspaceWithSidebar
             }
         case .right:
             HStack(spacing: 0) {
-                activeTabBody
+                workspaceWithSidebar
                 Divider().background(scheme.borderSubtle)
                 verticalTabBar
             }
         }
     }
 
-    // MARK: - Horizontal Tab Bar (Tabby Authentic Style)
+    /// Persistent collapsible Left Sidebar (Connections / Active Sessions / SSH Keys) + Active Terminal/Settings Area
+    private var workspaceWithSidebar: some View {
+        HStack(spacing: 0) {
+            if configService.config.appearance.showSidebar {
+                SidebarView(workspace: workspace, configService: configService)
+                    .frame(width: max(210, min(420, CGFloat(configService.config.appearance.sidebarWidth))))
+
+                // Draggable resize handle
+                Rectangle()
+                    .fill(scheme.borderSubtle)
+                    .frame(width: 4)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering { NSCursor.resizeLeftRight.push() }
+                        else { NSCursor.pop() }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { value in
+                                let updated = configService.config.appearance.sidebarWidth + Double(value.translation.width)
+                                configService.config.appearance.sidebarWidth = max(210, min(420, updated))
+                            }
+                    )
+            }
+
+            activeTabBody
+        }
+    }
 
     private func horizontalTabBar(isTop: Bool) -> some View {
         HStack(spacing: 0) {
-            // Space for macOS traffic light buttons when tabs are in titlebar
             if isTop {
-                Spacer().frame(width: 76)
+                Spacer().frame(width: 74)
             }
+
+            // Sidebar Toggle Button
+            toolbarIconButton(
+                symbol: "sidebar.left",
+                help: l10n.t("sidebar.toggle"),
+                isHighlighted: configService.config.appearance.showSidebar
+            ) {
+                workspace.toggleSidebar()
+            }
+            .padding(.trailing, 4)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
@@ -158,27 +197,26 @@ struct MainWindowView: View {
 
             Spacer(minLength: 8)
 
-            // Right Toolbar Buttons (New Tab, Profiles, SFTP, Command Palette, Settings)
             HStack(spacing: 2) {
-                toolbarIconButton(symbol: "plus", help: "New Tab (⌘T)") {
+                toolbarIconButton(symbol: "plus", help: l10n.t("toolbar.new_tab")) {
                     workspace.openNewTab()
                 }
-                toolbarIconButton(symbol: "rectangle.stack.person.crop", help: "Profiles & Quick Connect (⌘E)") {
+                toolbarIconButton(symbol: "rectangle.stack.person.crop", help: l10n.t("toolbar.profiles")) {
                     workspace.isProfileSelectorOpen.toggle()
                 }
                 if workspace.activeTerminalController?.profile.type == .ssh {
                     toolbarIconButton(
                         symbol: "folder.badge.gearshape",
-                        help: "Toggle SFTP Browser (⌘⇧S)",
+                        help: l10n.t("toolbar.sftp"),
                         isHighlighted: workspace.activeTerminalController?.isSFTPOpen == true
                     ) {
                         workspace.toggleSFTPInActivePane()
                     }
                 }
-                toolbarIconButton(symbol: "command", help: "Command Palette (⌘⇧P)") {
+                toolbarIconButton(symbol: "command", help: l10n.t("toolbar.command_palette")) {
                     workspace.isCommandPaletteOpen.toggle()
                 }
-                toolbarIconButton(symbol: "gearshape", help: "Settings (⌘,)") {
+                toolbarIconButton(symbol: "gearshape", help: l10n.t("toolbar.settings")) {
                     workspace.openSettingsTab()
                 }
             }
@@ -217,9 +255,12 @@ struct MainWindowView: View {
             }
             Divider().background(scheme.borderSubtle)
             HStack(spacing: 8) {
-                toolbarIconButton(symbol: "plus", help: "New Tab") { workspace.openNewTab() }
-                toolbarIconButton(symbol: "rectangle.stack.person.crop", help: "Profiles") { workspace.isProfileSelectorOpen.toggle() }
-                toolbarIconButton(symbol: "gearshape", help: "Settings") { workspace.openSettingsTab() }
+                toolbarIconButton(symbol: "sidebar.left", help: l10n.t("sidebar.toggle"), isHighlighted: configService.config.appearance.showSidebar) {
+                    workspace.toggleSidebar()
+                }
+                toolbarIconButton(symbol: "plus", help: l10n.t("toolbar.new_tab")) { workspace.openNewTab() }
+                toolbarIconButton(symbol: "rectangle.stack.person.crop", help: l10n.t("toolbar.profiles")) { workspace.isProfileSelectorOpen.toggle() }
+                toolbarIconButton(symbol: "gearshape", help: l10n.t("toolbar.settings")) { workspace.openSettingsTab() }
             }
             .padding(.vertical, 6)
         }
@@ -242,7 +283,6 @@ struct MainWindowView: View {
     @ViewBuilder
     private var activeTabBody: some View {
         ZStack {
-            // Keep all terminal tabs alive in hierarchy (hidden when inactive) so PTY sessions stay smooth
             ForEach(workspace.tabs) { tab in
                 let isSelected = (workspace.activeTabID == tab.id)
                 Group {
@@ -271,15 +311,15 @@ struct MainWindowView: View {
                 .onTapGesture { workspace.renamingTabID = nil }
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("Rename Tab")
+                Text(l10n.t("action.rename_tab"))
                     .font(.headline)
-                TextField("Tab Title", text: $workspace.renameDraft)
+                TextField(l10n.t("tab.terminal"), text: $workspace.renameDraft)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { workspace.commitRenameTab() }
                 HStack {
                     Spacer()
-                    Button("Cancel") { workspace.renamingTabID = nil }
-                    Button("Save") { workspace.commitRenameTab() }
+                    Button(l10n.t("action.cancel")) { workspace.renamingTabID = nil }
+                    Button(l10n.t("action.save")) { workspace.commitRenameTab() }
                         .keyboardShortcut(.defaultAction)
                 }
             }
@@ -307,12 +347,13 @@ private struct TabItemPill: View {
     let onRename: () -> Void
     let onDuplicate: () -> Void
 
+    @ObservedObject var l10n: LocalizationService = .shared
     @StateObject private var ui = TabPillState()
 
     private var title: String {
         switch tab {
         case .terminal(let state): return state.displayTitle
-        case .settings: return "Settings"
+        case .settings: return l10n.t("tab.settings")
         }
     }
 
@@ -374,10 +415,10 @@ private struct TabItemPill: View {
         .onTapGesture(perform: onSelect)
         .onHover { ui.isHovered = $0 }
         .contextMenu {
-            Button("Rename Tab", action: onRename)
-            Button("Duplicate Tab", action: onDuplicate)
+            Button(l10n.t("action.rename_tab"), action: onRename)
+            Button(l10n.t("action.duplicate_tab"), action: onDuplicate)
             Divider()
-            Button("Close Tab", action: onClose)
+            Button(l10n.t("action.close_tab"), action: onClose)
         }
     }
 }

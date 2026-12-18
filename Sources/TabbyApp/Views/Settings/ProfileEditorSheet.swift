@@ -5,6 +5,7 @@ import TabbyTerminal
 @MainActor
 private final class ProfileEditorViewModel: ObservableObject {
     @Published var profile: Profile
+    @Published var groupID: String
     @Published var localCommand: String
     @Published var localArgs: String
     @Published var localCwd: String
@@ -13,6 +14,7 @@ private final class ProfileEditorViewModel: ObservableObject {
     @Published var sshPort: Int
     @Published var sshUser: String
     @Published var sshAuth: SSHAuthMethod
+    @Published var sshPassword: String
     @Published var sshKeyPath: String
     @Published var sshJumpHost: String
     @Published var sshAgentForward: Bool
@@ -33,6 +35,8 @@ private final class ProfileEditorViewModel: ObservableObject {
 
     init(profile: Profile) {
         self.profile = profile
+        self.groupID = profile.groupID ?? ""
+
         let loc = profile.localOptions ?? LocalProfileOptions()
         self.localCommand = loc.command
         self.localArgs = loc.args.joined(separator: " ")
@@ -43,6 +47,8 @@ private final class ProfileEditorViewModel: ObservableObject {
         self.sshPort = ssh.port
         self.sshUser = ssh.user
         self.sshAuth = ssh.authMethod
+        let accountKey = "\(ssh.user)@\(ssh.host):\(ssh.port)"
+        self.sshPassword = ssh.host.isEmpty ? "" : (KeychainService.getPassword(account: accountKey) ?? "")
         self.sshKeyPath = ssh.privateKeyPaths.first ?? ""
         self.sshJumpHost = ssh.jumpHost
         self.sshAgentForward = ssh.agentForward
@@ -66,15 +72,17 @@ private final class ProfileEditorViewModel: ObservableObject {
 
     func buildProfile() -> Profile {
         var updated = profile
+        updated.groupID = groupID.isEmpty ? nil : groupID
+
         switch updated.type {
         case .local:
             let parsedArgs = localArgs.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             updated.localOptions = LocalProfileOptions(command: localCommand, args: parsedArgs, cwd: localCwd)
         case .ssh:
             updated.sshOptions = SSHProfileOptions(
-                host: sshHost,
+                host: sshHost.trimmingCharacters(in: .whitespaces),
                 port: sshPort,
-                user: sshUser,
+                user: sshUser.trimmingCharacters(in: .whitespaces),
                 authMethod: sshAuth,
                 privateKeyPaths: sshKeyPath.isEmpty ? [] : [sshKeyPath],
                 jumpHost: sshJumpHost,
@@ -83,6 +91,10 @@ private final class ProfileEditorViewModel: ObservableObject {
                 keepaliveInterval: sshKeepalive,
                 forwardedPorts: sshForwards
             )
+            let accountKey = "\(sshUser.trimmingCharacters(in: .whitespaces))@\(sshHost.trimmingCharacters(in: .whitespaces)):\(sshPort)"
+            if !sshPassword.isEmpty {
+                _ = KeychainService.savePassword(sshPassword, account: accountKey)
+            }
         case .telnet:
             updated.telnetOptions = TelnetProfileOptions(host: telnetHost, port: telnetPort)
         case .serial:
@@ -104,6 +116,9 @@ struct ProfileEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @StateObject private var vm: ProfileEditorViewModel
+    @ObservedObject var configService: ConfigService = .shared
+    @ObservedObject var keyManager: SSHKeyManager = .shared
+    @ObservedObject var l10n: LocalizationService = .shared
     let isNew: Bool
     let onSave: (Profile) -> Void
 
@@ -115,35 +130,54 @@ struct ProfileEditorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(isNew ? "New \(vm.profile.type.displayName) Profile" : "Edit Profile")
+            Text(isNew ? "\(l10n.t("profile.new_title")) (\(vm.profile.type.displayName))" : l10n.t("profile.edit_title"))
                 .font(.title3.bold())
 
             Form {
-                TextField("Profile Name", text: $vm.profile.name)
-                Toggle("Disable dynamic terminal title", isOn: $vm.profile.disableDynamicTitle)
+                TextField(l10n.t("profile.name"), text: $vm.profile.name)
+
+                Picker(l10n.t("profile.group"), selection: $vm.groupID) {
+                    Text(l10n.t("profile.no_group")).tag("")
+                    ForEach(configService.config.groups) { grp in
+                        Text(grp.name).tag(grp.id)
+                    }
+                }
+
+                Toggle(l10n.t("profile.disable_dynamic_title"), isOn: $vm.profile.disableDynamicTitle)
 
                 switch vm.profile.type {
                 case .local:
-                    TextField("Shell / Command", text: $vm.localCommand)
-                    TextField("Arguments", text: $vm.localArgs)
-                    TextField("Working Directory", text: $vm.localCwd)
+                    TextField(l10n.t("profile.local.command"), text: $vm.localCommand)
+                    TextField(l10n.t("profile.local.args"), text: $vm.localArgs)
+                    TextField(l10n.t("profile.local.cwd"), text: $vm.localCwd)
 
                 case .ssh:
-                    TextField("Host / IP", text: $vm.sshHost)
-                    TextField("Port", value: $vm.sshPort, format: .number)
-                    TextField("Username", text: $vm.sshUser)
-                    Picker("Auth Method", selection: $vm.sshAuth) {
+                    TextField(l10n.t("profile.ssh.host"), text: $vm.sshHost)
+                    TextField(l10n.t("profile.ssh.port"), value: $vm.sshPort, format: .number)
+                    TextField(l10n.t("profile.ssh.user"), text: $vm.sshUser)
+                    Picker(l10n.t("profile.ssh.auth"), selection: $vm.sshAuth) {
                         ForEach(SSHAuthMethod.allCases, id: \.self) { m in
                             Text(m.displayName).tag(m)
                         }
                     }
-                    TextField("Private Key Path (e.g. ~/.ssh/id_ed25519)", text: $vm.sshKeyPath)
-                    TextField("Jump Host (ProxyJump, optional)", text: $vm.sshJumpHost)
-                    TextField("Keepalive Interval (sec)", value: $vm.sshKeepalive, format: .number)
-                    Toggle("Forward SSH Agent (-A)", isOn: $vm.sshAgentForward)
-                    Toggle("Forward X11 (-X)", isOn: $vm.sshX11Forward)
 
-                    Section("Port Forwarding (\(vm.sshForwards.count))") {
+                    SecureField(l10n.t("profile.ssh.password"), text: $vm.sshPassword)
+
+                    // Direct Picker from SSHKeyManager!
+                    Picker(l10n.t("profile.ssh.key"), selection: $vm.sshKeyPath) {
+                        Text(l10n.t("profile.ssh.key_none")).tag("")
+                        ForEach(keyManager.keys) { key in
+                            Text("\(key.name) (\(key.keyType))").tag(key.privateKeyPath)
+                        }
+                    }
+
+                    TextField(l10n.t("profile.ssh.key_custom"), text: $vm.sshKeyPath)
+                    TextField(l10n.t("profile.ssh.jumphost"), text: $vm.sshJumpHost)
+                    TextField(l10n.t("profile.ssh.keepalive"), value: $vm.sshKeepalive, format: .number)
+                    Toggle(l10n.t("profile.ssh.agent_forward"), isOn: $vm.sshAgentForward)
+                    Toggle(l10n.t("profile.ssh.x11_forward"), isOn: $vm.sshX11Forward)
+
+                    Section("\(l10n.t("profile.ssh.port_forwards")) (\(vm.sshForwards.count))") {
                         ForEach($vm.sshForwards) { $pf in
                             HStack(spacing: 6) {
                                 Picker("", selection: $pf.type) {
@@ -156,7 +190,7 @@ struct ProfileEditorSheet: View {
                                 TextField("Bind", value: $pf.bindPort, format: .number).frame(width: 65)
                                 if pf.type != .dynamic {
                                     Text("→")
-                                    TextField("Target Host", text: $pf.targetAddress).frame(width: 110)
+                                    TextField("Target", text: $pf.targetAddress).frame(width: 110)
                                     TextField("Port", value: $pf.targetPort, format: .number).frame(width: 65)
                                 }
                                 Button(role: .destructive) {
@@ -167,47 +201,47 @@ struct ProfileEditorSheet: View {
                                 .buttonStyle(.borderless)
                             }
                         }
-                        Button("+ Add Port Forward") {
+                        Button(l10n.t("profile.ssh.add_forward")) {
                             vm.sshForwards.append(PortForwardConfig())
                         }
                     }
 
                 case .telnet:
-                    TextField("Host / IP", text: $vm.telnetHost)
-                    TextField("Port", value: $vm.telnetPort, format: .number)
+                    TextField(l10n.t("profile.telnet.host"), text: $vm.telnetHost)
+                    TextField(l10n.t("profile.ssh.port"), value: $vm.telnetPort, format: .number)
 
                 case .serial:
-                    TextField("Device Path", text: $vm.serialPort)
-                    Picker("Baud Rate", selection: $vm.serialBaud) {
+                    TextField(l10n.t("profile.serial.port"), text: $vm.serialPort)
+                    Picker(l10n.t("profile.serial.baud"), selection: $vm.serialBaud) {
                         ForEach(SerialProfileOptions.standardBaudRates, id: \.self) { b in
                             Text("\(b)").tag(b)
                         }
                     }
-                    Picker("Data Bits", selection: $vm.serialDataBits) {
+                    Picker(l10n.t("profile.serial.databits"), selection: $vm.serialDataBits) {
                         ForEach([5, 6, 7, 8], id: \.self) { Text("\($0)").tag($0) }
                     }
-                    Picker("Stop Bits", selection: $vm.serialStopBits) {
+                    Picker(l10n.t("profile.serial.stopbits"), selection: $vm.serialStopBits) {
                         ForEach([1, 2], id: \.self) { Text("\($0)").tag($0) }
                     }
-                    Picker("Parity", selection: $vm.serialParity) {
+                    Picker(l10n.t("profile.serial.parity"), selection: $vm.serialParity) {
                         ForEach(SerialParity.allCases, id: \.self) { p in
                             Text(p.rawValue.capitalized).tag(p)
                         }
                     }
-                    Picker("Newline", selection: $vm.serialNewline) {
+                    Picker(l10n.t("profile.serial.newline"), selection: $vm.serialNewline) {
                         ForEach(SerialNewlineMode.allCases, id: \.self) { n in
                             Text(n.rawValue).tag(n)
                         }
                     }
-                    Toggle("Local Echo", isOn: $vm.serialLocalEcho)
+                    Toggle(l10n.t("profile.serial.echo"), isOn: $vm.serialLocalEcho)
                 }
             }
             .formStyle(.grouped)
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
-                Button("Save Profile") {
+                Button(l10n.t("action.cancel")) { dismiss() }
+                Button(l10n.t("action.save")) {
                     onSave(vm.buildProfile())
                     dismiss()
                 }
@@ -216,6 +250,6 @@ struct ProfileEditorSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 520, height: 520)
+        .frame(width: 560, height: 580)
     }
 }

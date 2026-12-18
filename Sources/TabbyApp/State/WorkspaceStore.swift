@@ -59,6 +59,14 @@ public enum WorkspaceTabKind: Identifiable {
     }
 }
 
+public struct ActiveSessionItem: Identifiable {
+    public var id: UUID { paneID }
+    public let tabID: UUID
+    public let tabIndex: Int
+    public let paneID: UUID
+    public let controller: TerminalController
+}
+
 @MainActor
 public final class WorkspaceStore: ObservableObject {
     public static let shared = WorkspaceStore()
@@ -70,6 +78,8 @@ public final class WorkspaceStore: ObservableObject {
     @Published public var renamingTabID: UUID? = nil
     @Published public var renameDraft: String = ""
     @Published public var toasts: [ToastMessage] = []
+    @Published public var editingProfile: Profile? = nil
+    @Published public var isCreatingProfile: Bool = false
 
     private var closedProfilesHistory: [Profile] = []
     private let configService: ConfigService
@@ -77,6 +87,72 @@ public final class WorkspaceStore: ObservableObject {
     public init(configService: ConfigService? = nil) {
         self.configService = configService ?? .shared
         openNewTab()
+    }
+
+    public func toggleSidebar() {
+        configService.config.appearance.showSidebar.toggle()
+    }
+
+    public func beginCreateProfile(type: ProfileType) {
+        isCreatingProfile = true
+        switch type {
+        case .ssh:
+            editingProfile = Profile(type: .ssh, name: "New SSH", disableDynamicTitle: true, sshOptions: SSHProfileOptions())
+        case .local:
+            editingProfile = Profile(type: .local, name: "Local Shell", localOptions: LocalProfileOptions())
+        case .telnet:
+            editingProfile = Profile(type: .telnet, name: "New Telnet", telnetOptions: TelnetProfileOptions())
+        case .serial:
+            let firstPort = SerialSession.availablePorts().first ?? "/dev/cu.usbserial"
+            editingProfile = Profile(type: .serial, name: "New Serial", serialOptions: SerialProfileOptions(portPath: firstPort))
+        }
+    }
+
+    public func beginEditProfile(_ profile: Profile) {
+        isCreatingProfile = false
+        editingProfile = profile
+    }
+
+    public func openProfileWithSFTP(_ profile: Profile) {
+        openNewTab(profile: profile)
+        activeTerminalController?.isSFTPOpen = true
+    }
+
+    public func allActiveSessions() -> [ActiveSessionItem] {
+        var list: [ActiveSessionItem] = []
+        for (idx, tab) in tabs.enumerated() {
+            if case .terminal(let state) = tab {
+                for paneID in state.root.allPaneIDs {
+                    if let ctrl = state.panes[paneID] {
+                        list.append(ActiveSessionItem(tabID: state.id, tabIndex: idx, paneID: paneID, controller: ctrl))
+                    }
+                }
+            }
+        }
+        return list
+    }
+
+    public func focusSession(tabID: UUID, paneID: UUID) {
+        activeTabID = tabID
+        for tab in tabs {
+            if case .terminal(let state) = tab, state.id == tabID {
+                state.focusedPaneID = paneID
+                state.maximizedPaneID = nil
+                objectWillChange.send()
+                break
+            }
+        }
+    }
+
+    public func broadcastCommand(_ command: String) {
+        let payload = Data((command + "\r").utf8)
+        let sessions = allActiveSessions()
+        var count = 0
+        for item in sessions where item.controller.sessionState.isAlive {
+            item.controller.sendData(payload)
+            count += 1
+        }
+        showToast("已广播发送到 \(count) 个活跃会话")
     }
 
     public var activeTab: WorkspaceTabKind? {

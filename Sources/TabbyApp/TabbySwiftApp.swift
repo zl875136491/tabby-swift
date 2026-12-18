@@ -32,173 +32,186 @@ struct TabbySwiftApp: App {
     @NSApplicationDelegateAdaptor(TabbyAppDelegate.self) var appDelegate
     @StateObject private var configService = ConfigService.shared
     @StateObject private var workspace = WorkspaceStore.shared
+    @StateObject private var l10n = LocalizationService.shared
 
     var body: some Scene {
         WindowGroup {
             MainWindowView(workspace: workspace, configService: configService)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1120, height: 720)
+        .defaultSize(width: 1240, height: 760)
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Settings...") {
+                Button(l10n.t("menu.settings")) {
                     workspace.openSettingsTab()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
 
             CommandGroup(replacing: .newItem) {
-                Button("New Tab") {
+                Button(l10n.t("menu.new_tab")) {
                     workspace.openNewTab()
                 }
                 .keyboardShortcut("t", modifiers: .command)
 
-                Button("Profiles & Quick Connect...") {
+                Button(l10n.t("sidebar.new_ssh")) {
+                    workspace.beginCreateProfile(type: .ssh)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+
+                Button(l10n.t("menu.profiles")) {
                     workspace.isProfileSelectorOpen.toggle()
                 }
                 .keyboardShortcut("e", modifiers: .command)
 
-                Button("Command Palette...") {
+                Button(l10n.t("menu.command_palette")) {
                     workspace.isCommandPaletteOpen.toggle()
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
 
                 Divider()
 
-                Button("Close Tab") {
+                Button(l10n.t("menu.close_tab")) {
                     workspace.closeActiveTab()
                 }
                 .keyboardShortcut("w", modifiers: .command)
 
-                Button("Close Active Pane") {
+                Button(l10n.t("menu.close_pane")) {
                     workspace.closeActivePane()
                 }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
 
-                Button("Reopen Closed Tab") {
+                Button(l10n.t("menu.reopen_tab")) {
                     workspace.reopenClosedTab()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             }
 
-            CommandMenu("Terminal") {
-                Button("Find in Terminal...") {
-                    workspace.toggleSearchInActivePane()
+            CommandMenu(l10n.t("menu.view")) {
+                Button(l10n.t("menu.toggle_sidebar")) {
+                    workspace.toggleSidebar()
                 }
-                .keyboardShortcut("f", modifiers: .command)
-
-                Button("Clear Buffer") {
-                    workspace.clearActivePane()
-                }
-                .keyboardShortcut("k", modifiers: .command)
-
-                Button("Toggle SFTP Browser") {
-                    workspace.toggleSFTPInActivePane()
-                }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .keyboardShortcut("b", modifiers: .command)
 
                 Divider()
 
-                Button("Increase Font Size") {
+                Button(l10n.t("menu.zoom_in")) {
                     workspace.zoomIn()
                 }
                 .keyboardShortcut("=", modifiers: .command)
 
-                Button("Decrease Font Size") {
+                Button(l10n.t("menu.zoom_out")) {
                     workspace.zoomOut()
                 }
                 .keyboardShortcut("-", modifiers: .command)
 
-                Button("Reset Font Size") {
+                Button(l10n.t("menu.reset_zoom")) {
                     workspace.resetZoom()
                 }
                 .keyboardShortcut("0", modifiers: .command)
             }
 
-            CommandMenu("Panes") {
-                Button("Split Right") {
+            CommandMenu(l10n.t("menu.terminal")) {
+                Button(l10n.t("menu.find")) {
+                    workspace.toggleSearchInActivePane()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+
+                Button(l10n.t("menu.clear")) {
+                    workspace.clearActivePane()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+
+                Button(l10n.t("menu.toggle_sftp")) {
+                    workspace.toggleSFTPInActivePane()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+            }
+
+            CommandMenu(l10n.t("menu.panes")) {
+                Button(l10n.t("menu.split_right")) {
                     workspace.splitActivePane(direction: .right)
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
 
-                Button("Split Down") {
+                Button(l10n.t("menu.split_down")) {
                     workspace.splitActivePane(direction: .bottom)
                 }
                 .keyboardShortcut("d", modifiers: .command)
 
                 Divider()
 
-                Button("Focus Left Pane") {
+                Button(l10n.t("menu.focus_left")) {
                     workspace.focusPane(direction: .left)
                 }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
 
-                Button("Focus Right Pane") {
+                Button(l10n.t("menu.focus_right")) {
                     workspace.focusPane(direction: .right)
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
 
-                Button("Focus Up Pane") {
+                Button(l10n.t("menu.focus_up")) {
                     workspace.focusPane(direction: .top)
                 }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
 
-                Button("Focus Down Pane") {
+                Button(l10n.t("menu.focus_down")) {
                     workspace.focusPane(direction: .bottom)
                 }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
 
                 Divider()
 
-                Button("Toggle Maximize Pane") {
+                Button(l10n.t("menu.maximize_pane")) {
                     workspace.toggleMaximizeActivePane()
                 }
                 .keyboardShortcut(.return, modifiers: [.command, .option])
 
-                Button("Equalize Panes") {
+                Button(l10n.t("menu.equalize_panes")) {
                     workspace.equalizeActiveTabPanes()
                 }
 
-                Button("Explode Tab into Tabs") {
+                Button(l10n.t("menu.explode_tab")) {
                     workspace.explodeActiveTab()
                 }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
 
-                Button("Combine All Tabs into Panes") {
+                Button(l10n.t("menu.combine_tabs")) {
                     workspace.combineAllTabs()
                 }
                 .keyboardShortcut(",", modifiers: [.command, .shift])
             }
 
-            CommandMenu("Tabs") {
-                Button("Rename Active Tab...") {
+            CommandMenu(l10n.t("menu.tabs")) {
+                Button(l10n.t("action.rename_tab")) {
                     workspace.beginRenameActiveTab()
                 }
                 .keyboardShortcut("r", modifiers: .command)
 
-                Button("Duplicate Active Tab") {
+                Button(l10n.t("action.duplicate_tab")) {
                     workspace.duplicateActiveTab()
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
 
                 Divider()
 
-                Button("Next Tab") {
+                Button(l10n.t("menu.next_tab")) {
                     workspace.nextTab()
                 }
                 .keyboardShortcut(.tab, modifiers: .control)
 
-                Button("Previous Tab") {
+                Button(l10n.t("menu.prev_tab")) {
                     workspace.previousTab()
                 }
                 .keyboardShortcut(.tab, modifiers: [.control, .shift])
 
-                Button("Move Tab Left") {
+                Button(l10n.t("menu.move_tab_left")) {
                     workspace.moveActiveTab(delta: -1)
                 }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
 
-                Button("Move Tab Right") {
+                Button(l10n.t("menu.move_tab_right")) {
                     workspace.moveActiveTab(delta: 1)
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
@@ -206,7 +219,7 @@ struct TabbySwiftApp: App {
                 Divider()
 
                 ForEach(1...9, id: \.self) { num in
-                    Button("Select Tab \(num)") {
+                    Button("Tab \(num)") {
                         workspace.selectTab(at: num - 1)
                     }
                     .keyboardShortcut(KeyEquivalent(Character("\(num)")), modifiers: .command)

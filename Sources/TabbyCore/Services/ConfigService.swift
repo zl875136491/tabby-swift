@@ -7,6 +7,9 @@ public final class ConfigService: ObservableObject {
 
     @Published public var config: TabbyConfig {
         didSet {
+            if LocalizationService.shared.language != config.language {
+                LocalizationService.shared.language = config.language
+            }
             scheduleSave()
         }
     }
@@ -35,6 +38,7 @@ public final class ConfigService: ObservableObject {
             self.config = TabbyConfig()
             saveImmediately()
         }
+        LocalizationService.shared.language = self.config.language
     }
 
     public var activeColorScheme: TerminalColorScheme {
@@ -88,6 +92,30 @@ public final class ConfigService: ObservableObject {
 
     public func deleteProfile(id: String) {
         config.profiles.removeAll { $0.id == id }
+    }
+
+    public func duplicateProfile(_ profile: Profile) -> Profile {
+        var copy = profile
+        copy.id = UUID().uuidString
+        copy.isBuiltin = false
+        copy.name = "\(profile.name) (Copy)"
+        config.profiles.append(copy)
+        return copy
+    }
+
+    public func saveGroup(_ group: ProfileGroup) {
+        if let idx = config.groups.firstIndex(where: { $0.id == group.id }) {
+            config.groups[idx] = group
+        } else {
+            config.groups.append(group)
+        }
+    }
+
+    public func deleteGroup(id: String) {
+        config.groups.removeAll { $0.id == id }
+        for i in config.profiles.indices where config.profiles[i].groupID == id {
+            config.profiles[i].groupID = nil
+        }
     }
 
     public func rawJSONString() -> String {

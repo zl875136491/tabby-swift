@@ -19,7 +19,7 @@ struct TabbySelfTest {
     }
 
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         print("Running TabbySwift native ARM64 test suite...")
 
         // 1. Color Schemes (191 bundled)
@@ -151,6 +151,45 @@ struct TabbySelfTest {
         assertTrue(res == .success, "Real forkpty() output verified")
         print("  [PASS] LocalPTYSession (native Darwin forkpty)")
 
-        print("ALL 10/10 TEST SUITES PASSED!")
+        // 11. LocalizationService defaults to zh-CN and switches languages
+        let i18n = LocalizationService.shared
+        assertEqual(i18n.language, .zhHans, "Default language should be zh-CN")
+        assertEqual(i18n.t("sidebar.connections"), "连接管理", "zh-CN translation")
+        i18n.language = .en
+        assertEqual(i18n.t("sidebar.connections"), "Connections", "en-US translation")
+        i18n.language = .zhHant
+        assertEqual(i18n.t("sidebar.connections"), "連線管理", "zh-TW translation")
+        i18n.language = .ja
+        assertEqual(i18n.t("sidebar.connections"), "接続管理", "ja-JP translation")
+        i18n.language = .zhHans
+        print("  [PASS] LocalizationService (default zh-CN + 4 locales)")
+
+        // 12. TabbyConfig backward-compatible decoding (legacy v1 JSON without language/showSidebar)
+        let legacyJSON = """
+        {
+          "version": 1,
+          "appearance": { "colorSchemeName": "Tabby Default" }
+        }
+        """
+        let decoded = try JSONDecoder().decode(TabbyConfig.self, from: Data(legacyJSON.utf8))
+        assertEqual(decoded.language, .zhHans, "Legacy config defaults to zh-CN")
+        assertTrue(decoded.appearance.showSidebar, "Legacy config defaults to sidebar visible")
+        assertEqual(decoded.appearance.sidebarWidth, 265, "Legacy config default sidebar width")
+        print("  [PASS] TabbyConfig backward-compatible decoding")
+
+        // 13. SSHKeyManager generation & scanning in temp directory
+        let tmpSSH = FileManager.default.temporaryDirectory.appendingPathComponent("tabby-ssh-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpSSH) }
+        let keyMgr = SSHKeyManager(sshDirectoryURL: tmpSSH)
+        let generated = try await keyMgr.generateKey(name: "test_ed25519", algorithm: .ed25519, comment: "test@tabbyswift", passphrase: "")
+        assertEqual(generated.name, "test_ed25519", "Generated key name")
+        assertTrue(generated.publicKeyPath != nil, "Public key path exists")
+        assertTrue(!(generated.publicKeyContent ?? "").isEmpty, "Public key content non-empty")
+        assertTrue(generated.keyType.uppercased().contains("ED25519"), "Key type ED25519")
+        try keyMgr.deleteKey(generated)
+        assertTrue(!FileManager.default.fileExists(atPath: generated.privateKeyPath), "Deleted private key file")
+        print("  [PASS] SSHKeyManager (ed25519 generate, inspect, delete)")
+
+        print("ALL 13/13 TEST SUITES PASSED!")
     }
 }

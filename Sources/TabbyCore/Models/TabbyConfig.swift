@@ -77,6 +77,8 @@ public struct AppearanceConfig: Codable, Equatable, Sendable {
     public var lastTabClosesWindow: Bool
     public var spaciness: Double
     public var animations: Bool
+    public var showSidebar: Bool
+    public var sidebarWidth: Double
 
     public init(
         colorSchemeName: String = "Tabby Default",
@@ -91,7 +93,9 @@ public struct AppearanceConfig: Codable, Equatable, Sendable {
         dockHideOnBlur: Bool = false,
         lastTabClosesWindow: Bool = false,
         spaciness: Double = 1.0,
-        animations: Bool = true
+        animations: Bool = true,
+        showSidebar: Bool = true,
+        sidebarWidth: Double = 265
     ) {
         self.colorSchemeName = colorSchemeName
         self.lightColorSchemeName = lightColorSchemeName
@@ -106,6 +110,27 @@ public struct AppearanceConfig: Codable, Equatable, Sendable {
         self.lastTabClosesWindow = lastTabClosesWindow
         self.spaciness = spaciness
         self.animations = animations
+        self.showSidebar = showSidebar
+        self.sidebarWidth = sidebarWidth
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        colorSchemeName = try c.decodeIfPresent(String.self, forKey: .colorSchemeName) ?? "Tabby Default"
+        lightColorSchemeName = try c.decodeIfPresent(String.self, forKey: .lightColorSchemeName) ?? "Tabby Default Light"
+        followSystemAppearance = try c.decodeIfPresent(Bool.self, forKey: .followSystemAppearance) ?? false
+        tabsLocation = try c.decodeIfPresent(TabLocation.self, forKey: .tabsLocation) ?? .top
+        flexTabs = try c.decodeIfPresent(Bool.self, forKey: .flexTabs) ?? false
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
+        vibrancy = try c.decodeIfPresent(Bool.self, forKey: .vibrancy) ?? false
+        dock = try c.decodeIfPresent(DockPosition.self, forKey: .dock) ?? .off
+        dockFill = try c.decodeIfPresent(Double.self, forKey: .dockFill) ?? 0.5
+        dockHideOnBlur = try c.decodeIfPresent(Bool.self, forKey: .dockHideOnBlur) ?? false
+        lastTabClosesWindow = try c.decodeIfPresent(Bool.self, forKey: .lastTabClosesWindow) ?? false
+        spaciness = try c.decodeIfPresent(Double.self, forKey: .spaciness) ?? 1.0
+        animations = try c.decodeIfPresent(Bool.self, forKey: .animations) ?? true
+        showSidebar = try c.decodeIfPresent(Bool.self, forKey: .showSidebar) ?? true
+        sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 265
     }
 }
 
@@ -203,6 +228,7 @@ public struct SSHGlobalConfig: Codable, Equatable, Sendable {
 
 public struct TabbyConfig: Codable, Equatable, Sendable {
     public var version: Int
+    public var language: AppLanguage
     public var appearance: AppearanceConfig
     public var terminal: TerminalConfig
     public var ssh: SSHGlobalConfig
@@ -217,6 +243,7 @@ public struct TabbyConfig: Codable, Equatable, Sendable {
 
     public init(
         version: Int = 1,
+        language: AppLanguage = .zhHans,
         appearance: AppearanceConfig = AppearanceConfig(),
         terminal: TerminalConfig = TerminalConfig(),
         ssh: SSHGlobalConfig = SSHGlobalConfig(),
@@ -230,6 +257,7 @@ public struct TabbyConfig: Codable, Equatable, Sendable {
         vaultEnabled: Bool = false
     ) {
         self.version = version
+        self.language = language
         self.appearance = appearance
         self.terminal = terminal
         self.ssh = ssh
@@ -241,5 +269,22 @@ public struct TabbyConfig: Codable, Equatable, Sendable {
         self.enableWelcomeTab = enableWelcomeTab
         self.hideTray = hideTray
         self.vaultEnabled = vaultEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .zhHans
+        appearance = try c.decodeIfPresent(AppearanceConfig.self, forKey: .appearance) ?? AppearanceConfig()
+        terminal = try c.decodeIfPresent(TerminalConfig.self, forKey: .terminal) ?? TerminalConfig()
+        ssh = try c.decodeIfPresent(SSHGlobalConfig.self, forKey: .ssh) ?? SSHGlobalConfig()
+        profiles = try c.decodeIfPresent([Profile].self, forKey: .profiles) ?? []
+        groups = try c.decodeIfPresent([ProfileGroup].self, forKey: .groups) ?? []
+        recentProfileIDs = try c.decodeIfPresent([String].self, forKey: .recentProfileIDs) ?? []
+        hotkeys = try c.decodeIfPresent([String: [String]].self, forKey: .hotkeys) ?? HotkeyRegistry.defaultMacOSBindings
+        recoverTabs = try c.decodeIfPresent(Bool.self, forKey: .recoverTabs) ?? true
+        enableWelcomeTab = try c.decodeIfPresent(Bool.self, forKey: .enableWelcomeTab) ?? false
+        hideTray = try c.decodeIfPresent(Bool.self, forKey: .hideTray) ?? false
+        vaultEnabled = try c.decodeIfPresent(Bool.self, forKey: .vaultEnabled) ?? false
     }
 }

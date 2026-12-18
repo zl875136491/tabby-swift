@@ -121,7 +121,12 @@ public final class TerminalController: ObservableObject, Identifiable {
             if let explicit = sshPassword, !explicit.isEmpty { return explicit }
             if profile.type == .ssh, let opts = profile.sshOptions {
                 let key = "\(opts.user)@\(opts.host):\(opts.port)"
-                return VaultService.shared.getSecret(type: "ssh:password", key: key)
+                if let vaultPwd = VaultService.shared.getSecret(type: "ssh:password", key: key), !vaultPwd.isEmpty {
+                    return vaultPwd
+                }
+                if let kcPwd = KeychainService.getPassword(account: key), !kcPwd.isEmpty {
+                    return kcPwd
+                }
             }
             return nil
         }()

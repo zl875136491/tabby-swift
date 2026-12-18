@@ -20,11 +20,13 @@ struct SFTPBrowserView: View {
     let scheme: TerminalColorScheme
     let onClose: () -> Void
 
+    @ObservedObject private var i18n = LocalizationService.shared
     @StateObject private var ui = SFTPUIState()
 
     private var client: SFTPClient {
         let key = "\(sshOptions.user)@\(sshOptions.host):\(sshOptions.port)"
         let pwd = VaultService.shared.getSecret(type: "ssh:password", key: key)
+            ?? KeychainService.getPassword(account: key)
         return SFTPClient(options: sshOptions, password: pwd)
     }
 
@@ -41,7 +43,7 @@ struct SFTPBrowserView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("Refresh")
+                .help(i18n.t("action.refresh"))
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -60,9 +62,9 @@ struct SFTPBrowserView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Parent Directory")
+                .help(i18n.t("sftp.parent"))
 
-                TextField("Remote path", text: $ui.currentPath)
+                TextField("/", text: $ui.currentPath)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11, design: .monospaced))
                     .onSubmit { loadDirectory(ui.currentPath) }
@@ -72,14 +74,14 @@ struct SFTPBrowserView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Upload File")
+                .help(i18n.t("sftp.upload"))
 
                 Button(action: { ui.showingNewFolderAlert = true }) {
                     Image(systemName: "folder.badge.plus")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("New Folder")
+                .help(i18n.t("sftp.new_folder"))
             }
             .padding(8)
 
@@ -98,7 +100,7 @@ struct SFTPBrowserView: View {
 
             if ui.isLoading {
                 Spacer()
-                ProgressView("Loading SFTP directory...")
+                ProgressView(i18n.t("sftp.loading"))
                     .controlSize(.small)
                 Spacer()
             } else {
@@ -124,7 +126,7 @@ struct SFTPBrowserView: View {
                                     .font(.system(size: 13))
                             }
                             .buttonStyle(.borderless)
-                            .help("Download")
+                            .help(i18n.t("sftp.download"))
                         }
                     }
                     .contentShape(Rectangle())
@@ -137,12 +139,12 @@ struct SFTPBrowserView: View {
                     }
                     .contextMenu {
                         if entry.isDirectory {
-                            Button("Open Folder") { loadDirectory(entry.fullPath) }
+                            Button(i18n.t("action.open_sftp")) { loadDirectory(entry.fullPath) }
                         } else {
-                            Button("Download...") { downloadEntry(entry) }
+                            Button(i18n.t("sftp.download")) { downloadEntry(entry) }
                         }
                         Divider()
-                        Button("Delete", role: .destructive) { deleteEntry(entry) }
+                        Button(i18n.t("action.delete"), role: .destructive) { deleteEntry(entry) }
                     }
                 }
                 .listStyle(.plain)
@@ -166,10 +168,10 @@ struct SFTPBrowserView: View {
             handleDrop(providers: providers)
             return true
         }
-        .alert("New Remote Folder", isPresented: $ui.showingNewFolderAlert) {
-            TextField("Folder name", text: $ui.newFolderName)
-            Button("Cancel", role: .cancel) { ui.newFolderName = "" }
-            Button("Create") {
+        .alert(i18n.t("sftp.new_folder"), isPresented: $ui.showingNewFolderAlert) {
+            TextField(i18n.t("sftp.folder_name"), text: $ui.newFolderName)
+            Button(i18n.t("action.cancel"), role: .cancel) { ui.newFolderName = "" }
+            Button(i18n.t("action.create")) {
                 createFolder(name: ui.newFolderName)
                 ui.newFolderName = ""
             }
@@ -195,7 +197,7 @@ struct SFTPBrowserView: View {
                 await MainActor.run {
                     self.ui.entries = items
                     self.ui.isLoading = false
-                    self.ui.statusMessage = "\(items.count) items"
+                    self.ui.statusMessage = "\(items.count) \(self.i18n.t("sftp.items"))"
                 }
             } catch {
                 await MainActor.run {
@@ -210,12 +212,12 @@ struct SFTPBrowserView: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = entry.name
         guard panel.runModal() == .OK, let dest = panel.url else { return }
-        ui.statusMessage = "Downloading \(entry.name)..."
+        ui.statusMessage = "\(i18n.t("sftp.download")): \(entry.name)..."
         Task {
             do {
                 try await client.download(remotePath: entry.fullPath, to: dest)
                 await MainActor.run {
-                    self.ui.statusMessage = "Downloaded \(entry.name)"
+                    self.ui.statusMessage = "\(self.i18n.t("sftp.download")): \(entry.name) ✓"
                 }
             } catch {
                 await MainActor.run {
@@ -237,13 +239,13 @@ struct SFTPBrowserView: View {
     }
 
     private func uploadSingle(url: URL) {
-        ui.statusMessage = "Uploading \(url.lastPathComponent)..."
+        ui.statusMessage = "\(i18n.t("sftp.upload")): \(url.lastPathComponent)..."
         let targetDir = ui.currentPath
         Task {
             do {
                 try await client.upload(localURL: url, toRemoteDir: targetDir)
                 await MainActor.run {
-                    self.ui.statusMessage = "Uploaded \(url.lastPathComponent)"
+                    self.ui.statusMessage = "\(self.i18n.t("sftp.upload")): \(url.lastPathComponent) ✓"
                     self.loadDirectory(targetDir)
                 }
             } catch {
