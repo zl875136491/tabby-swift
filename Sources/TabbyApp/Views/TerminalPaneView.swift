@@ -41,7 +41,7 @@ struct TerminalPaneView: View {
                         opacity: configService.config.appearance.vibrancy
                             ? min(0.85, configService.config.appearance.opacity)
                             : configService.config.appearance.opacity,
-                        isFocused: isFocused && workspace.activeTabID == tabState.id && !workspace.isSettingsPresented,
+                        isFocused: isFocused && workspace.activeTabID == tabState.id && workspace.activeSecondaryPage == nil,
                         onActivate: {
                             if tabState.focusedPaneID != controller.id {
                                 tabState.focusedPaneID = controller.id

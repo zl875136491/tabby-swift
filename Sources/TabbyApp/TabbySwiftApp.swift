@@ -47,7 +47,7 @@ struct TabbySwiftApp: App {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
 
                 Button(l10n.t("menu.profiles")) {
-                    workspace.isProfileSelectorOpen.toggle()
+                    workspace.openConnectionsPage()
                 }
                 .keyboardShortcut("e", modifiers: .command)
 

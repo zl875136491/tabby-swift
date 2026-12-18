@@ -67,13 +67,18 @@ public struct ActiveSessionItem: Identifiable {
     public let controller: TerminalController
 }
 
+public enum SecondaryPageKind: Equatable {
+    case connections
+    case settings
+}
+
 @MainActor
 public final class WorkspaceStore: ObservableObject {
     public static let shared = WorkspaceStore()
 
     @Published public var tabs: [WorkspaceTabKind] = []
     @Published public var activeTabID: UUID? = nil
-    @Published public var isSettingsPresented: Bool = false
+    @Published public var activeSecondaryPage: SecondaryPageKind? = nil
     @Published public var isCommandPaletteOpen: Bool = false
     @Published public var isProfileSelectorOpen: Bool = false
     @Published public var renamingTabID: UUID? = nil
@@ -81,6 +86,16 @@ public final class WorkspaceStore: ObservableObject {
     @Published public var toasts: [ToastMessage] = []
     @Published public var editingProfile: Profile? = nil
     @Published public var isCreatingProfile: Bool = false
+
+    public var isSettingsPresented: Bool {
+        get { activeSecondaryPage == .settings }
+        set { activeSecondaryPage = newValue ? .settings : nil }
+    }
+
+    public var isConnectionsPagePresented: Bool {
+        get { activeSecondaryPage == .connections }
+        set { activeSecondaryPage = newValue ? .connections : nil }
+    }
 
     private var closedProfilesHistory: [Profile] = []
     private let configService: ConfigService
@@ -185,15 +200,23 @@ public final class WorkspaceStore: ObservableObject {
         let splitState = SplitTabState(initialController: controller)
         tabs.append(.terminal(splitState))
         activeTabID = splitState.id
-        isSettingsPresented = false
+        activeSecondaryPage = nil
+    }
+
+    public func openConnectionsPage() {
+        activeSecondaryPage = .connections
     }
 
     public func openSettingsTab() {
-        isSettingsPresented = true
+        activeSecondaryPage = .settings
     }
 
     public func closeSettings() {
-        isSettingsPresented = false
+        activeSecondaryPage = nil
+    }
+
+    public func closeSecondaryPage() {
+        activeSecondaryPage = nil
     }
 
     public func togglePortForwardsInActivePane() {

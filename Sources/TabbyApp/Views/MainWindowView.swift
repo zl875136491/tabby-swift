@@ -47,22 +47,26 @@ struct MainWindowView: View {
     var body: some View {
         ZStack {
             // Primary Workspace: Standard macOS NavigationSplitView
+            // Sidebar shows ONLY active connections; Detail shows active terminal directly.
             NavigationSplitView(columnVisibility: splitVisibilityBinding) {
                 SidebarView(workspace: workspace, configService: configService)
-                    .navigationSplitViewColumnWidth(min: 235, ideal: 268, max: 380)
+                    .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 340)
             } detail: {
-                VStack(spacing: 0) {
-                    horizontalTabBar
-                    Divider().background(scheme.borderSubtle)
-                    activeTerminalBody
-                }
-                .background(scheme.backgroundRGB.swiftUIColor)
+                activeTerminalBody
+                    .background(scheme.backgroundRGB.swiftUIColor)
             }
-            .opacity(workspace.isSettingsPresented ? 0 : 1)
-            .allowsHitTesting(!workspace.isSettingsPresented)
+            .opacity(workspace.activeSecondaryPage == nil ? 1 : 0)
+            .allowsHitTesting(workspace.activeSecondaryPage == nil)
 
-            // Secondary Page: Full Dedicated Settings Page (with Back button)
-            if workspace.isSettingsPresented {
+            // Secondary Page 1: Dedicated Connections / Profiles / Port Forwards / SSH Keys Page (opened via `+`)
+            if workspace.activeSecondaryPage == .connections {
+                ConnectionsPageView(workspace: workspace, configService: configService)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(10)
+            }
+
+            // Secondary Page 2: Dedicated Full Settings Page
+            if workspace.activeSecondaryPage == .settings {
                 SettingsView(configService: configService, workspace: workspace)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                     .zIndex(10)
@@ -109,22 +113,25 @@ struct MainWindowView: View {
                 .zIndex(40)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: workspace.isSettingsPresented)
+        .animation(.easeInOut(duration: 0.16), value: workspace.activeSecondaryPage)
         .preferredColorScheme(scheme.isDark ? .dark : .light)
         .frame(minWidth: 860, minHeight: 520)
+        .navigationTitle(workspace.activeSplitTab?.displayTitle ?? "TabbySwift")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: { workspace.openNewTab() }) {
-                    Label(l10n.t("toolbar.new_tab"), systemImage: "plus")
-                }
-                .help(l10n.t("toolbar.new_tab"))
-
-                Button(action: { workspace.isProfileSelectorOpen.toggle() }) {
-                    Label(l10n.t("toolbar.profiles"), systemImage: "rectangle.stack.person.crop")
+                Button(action: {
+                    if workspace.activeSecondaryPage == .connections {
+                        workspace.closeSecondaryPage()
+                    } else {
+                        workspace.openConnectionsPage()
+                    }
+                }) {
+                    Label(l10n.t("sidebar.connections"), systemImage: "plus")
                 }
                 .help(l10n.t("toolbar.profiles"))
 
-                if workspace.activeTerminalController?.profile.type == .ssh {
+                if workspace.activeSecondaryPage == nil,
+                   workspace.activeTerminalController?.profile.type == .ssh {
                     Button(action: { workspace.toggleSFTPInActivePane() }) {
                         Label("SFTP", systemImage: "folder.badge.gearshape")
                     }
@@ -142,7 +149,11 @@ struct MainWindowView: View {
                 .help(l10n.t("toolbar.command_palette"))
 
                 Button(action: {
-                    workspace.isSettingsPresented.toggle()
+                    if workspace.activeSecondaryPage == .settings {
+                        workspace.closeSecondaryPage()
+                    } else {
+                        workspace.openSettingsTab()
+                    }
                 }) {
                     Label(l10n.t("toolbar.settings"), systemImage: "gearshape")
                 }
@@ -155,48 +166,6 @@ struct MainWindowView: View {
                 workspace.showToast("\(l10n.t("action.save")): \(saved.name)")
             }
         }
-    }
-
-    private var horizontalTabBar: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 3) {
-                    ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { index, tab in
-                        TabItemPill(
-                            tab: tab,
-                            index: index,
-                            isActive: workspace.activeTabID == tab.id,
-                            scheme: scheme,
-                            onSelect: { workspace.activeTabID = tab.id },
-                            onClose: { workspace.closeTab(id: tab.id) },
-                            onRename: {
-                                workspace.activeTabID = tab.id
-                                workspace.beginRenameActiveTab()
-                            },
-                            onDuplicate: {
-                                workspace.activeTabID = tab.id
-                                workspace.duplicateActiveTab()
-                            }
-                        )
-                    }
-                }
-                .padding(.horizontal, 8)
-            }
-
-            Spacer(minLength: 4)
-
-            Button(action: { workspace.openNewTab() }) {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(scheme.foregroundRGB.swiftUIColor.opacity(0.75))
-                    .frame(width: 26, height: 26)
-            }
-            .buttonStyle(.plain)
-            .help(l10n.t("toolbar.new_tab"))
-            .padding(.trailing, 8)
-        }
-        .frame(height: 36)
-        .background(scheme.chromeBackground)
     }
 
     @ViewBuilder
@@ -241,96 +210,6 @@ struct MainWindowView: View {
             .frame(width: 340)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             .shadow(radius: 16)
-        }
-    }
-}
-
-@MainActor
-private final class TabPillState: ObservableObject {
-    @Published var isHovered = false
-}
-
-private struct TabItemPill: View {
-    let tab: WorkspaceTabKind
-    let index: Int
-    let isActive: Bool
-    let scheme: TerminalColorScheme
-    let onSelect: () -> Void
-    let onClose: () -> Void
-    let onRename: () -> Void
-    let onDuplicate: () -> Void
-
-    @ObservedObject var l10n: LocalizationService = .shared
-    @StateObject private var ui = TabPillState()
-
-    private var title: String {
-        switch tab {
-        case .terminal(let state): return state.displayTitle
-        case .settings: return l10n.t("tab.settings")
-        }
-    }
-
-    private var icon: String {
-        switch tab {
-        case .terminal(let state): return state.displayIcon
-        case .settings: return "gearshape.fill"
-        }
-    }
-
-    private var tabColor: Color? {
-        if case .terminal(let state) = tab, let hex = state.colorHex {
-            return RGBColor(hex: hex).swiftUIColor
-        }
-        return nil
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 11))
-                .foregroundColor(tabColor ?? (isActive ? scheme.accentColor : scheme.foregroundRGB.swiftUIColor.opacity(0.6)))
-
-            Text(title)
-                .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                .foregroundColor(scheme.foregroundRGB.swiftUIColor.opacity(isActive ? 1.0 : 0.72))
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer(minLength: 4)
-
-            if ui.isHovered || isActive {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(scheme.foregroundRGB.swiftUIColor.opacity(0.65))
-                        .frame(width: 16, height: 16)
-                        .background(scheme.foregroundRGB.swiftUIColor.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(width: 185, height: 28)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isActive ? scheme.tabActiveBackground : (ui.isHovered ? scheme.tabInactiveBackground.opacity(1.5) : Color.clear))
-        )
-        .overlay(alignment: .bottom) {
-            if isActive {
-                Rectangle()
-                    .fill(tabColor ?? scheme.accentColor)
-                    .frame(height: 2)
-                    .padding(.horizontal, 8)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
-        .onHover { ui.isHovered = $0 }
-        .contextMenu {
-            Button(l10n.t("action.rename_tab"), action: onRename)
-            Button(l10n.t("action.duplicate_tab"), action: onDuplicate)
-            Divider()
-            Button(l10n.t("action.close_tab"), action: onClose)
         }
     }
 }
