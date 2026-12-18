@@ -205,6 +205,32 @@ public struct TerminalConfig: Codable, Equatable, Sendable {
         self.focusFollowsMouse = focusFollowsMouse
         self.defaultProfileID = defaultProfileID
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fontFamily = try c.decodeIfPresent(String.self, forKey: .fontFamily) ?? "Menlo"
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 14
+        lineHeight = try c.decodeIfPresent(Double.self, forKey: .lineHeight) ?? 1.15
+        fontLigatures = try c.decodeIfPresent(Bool.self, forKey: .fontLigatures) ?? true
+        cursorShape = try c.decodeIfPresent(CursorShape.self, forKey: .cursorShape) ?? .block
+        cursorBlink = try c.decodeIfPresent(Bool.self, forKey: .cursorBlink) ?? true
+        scrollbackLines = try c.decodeIfPresent(Int.self, forKey: .scrollbackLines) ?? 25_000
+        bell = try c.decodeIfPresent(BellMode.self, forKey: .bell) ?? .visual
+        copyOnSelect = try c.decodeIfPresent(Bool.self, forKey: .copyOnSelect) ?? false
+        pasteOnMiddleClick = try c.decodeIfPresent(Bool.self, forKey: .pasteOnMiddleClick) ?? true
+        rightClickAction = try c.decodeIfPresent(String.self, forKey: .rightClickAction) ?? "menu"
+        altIsMeta = try c.decodeIfPresent(OptionAsMetaMode.self, forKey: .altIsMeta) ?? .left
+        wordSeparators = try c.decodeIfPresent(String.self, forKey: .wordSeparators) ?? " ()[]{}'\"`,;:"
+        showBuiltinProfiles = try c.decodeIfPresent(Bool.self, forKey: .showBuiltinProfiles) ?? true
+        showRecentProfiles = try c.decodeIfPresent(Int.self, forKey: .showRecentProfiles) ?? 5
+        autoOpenSFTP = try c.decodeIfPresent(Bool.self, forKey: .autoOpenSFTP) ?? false
+        warnOnMultilinePaste = try c.decodeIfPresent(Bool.self, forKey: .warnOnMultilinePaste) ?? true
+        bracketedPaste = try c.decodeIfPresent(Bool.self, forKey: .bracketedPaste) ?? true
+        linkifyEnabled = try c.decodeIfPresent(Bool.self, forKey: .linkifyEnabled) ?? true
+        autoSudoPassword = try c.decodeIfPresent(Bool.self, forKey: .autoSudoPassword) ?? false
+        focusFollowsMouse = try c.decodeIfPresent(Bool.self, forKey: .focusFollowsMouse) ?? false
+        defaultProfileID = try c.decodeIfPresent(String.self, forKey: .defaultProfileID)
+    }
 }
 
 public struct SSHGlobalConfig: Codable, Equatable, Sendable {

@@ -691,9 +691,9 @@ public final class TerminalBuffer: @unchecked Sendable {
         cursorCol = cols - 1
     }
 
-    /// Extract selected text cleanly across wrapped and unwrapped lines
+    /// Extract selected text cleanly across wrapped and unwrapped lines (Tabby-style smart copy)
     public func selectedText() -> String? {
-        guard let sel = selection, !sel.isEmpty else { return nil }
+        guard let sel = selection else { return nil }
         let (start, end) = sel.normalized
         var output = ""
         for r in start.row...end.row {
@@ -705,20 +705,45 @@ public final class TerminalBuffer: @unchecked Sendable {
                 continue
             }
             var chunk = ""
-            for c in colStart..<colEnd {
-                let cell = line.cells[c]
-                if cell.attributes.contains(.wideContinuation) { continue }
-                chunk.append(cell.character)
+            var c = colStart
+            if c > 0 && c < line.cells.count && line.cells[c].attributes.contains(.wideContinuation) {
+                c -= 1
             }
-            if r != end.row {
-                while chunk.last == " " { chunk.removeLast() }
+            while c < colEnd {
+                let cell = line.cells[c]
+                if cell.attributes.contains(.wideContinuation) {
+                    c += 1
+                    continue
+                }
+                chunk.append(cell.character)
+                c += 1
+            }
+            // Trim trailing padding spaces on non-wrapped lines (and on final line if selection reaches blank area)
+            if !line.isWrapped {
+                let lastNonSpaceCol = line.cells.lastIndex(where: { $0.character != " " && !$0.attributes.contains(.wideContinuation) }) ?? -1
+                if r != end.row || colEnd > lastNonSpaceCol + 1 {
+                    while chunk.last == " " { chunk.removeLast() }
+                }
             }
             output.append(chunk)
             if r < end.row && !line.isWrapped {
                 output.append("\n")
             }
         }
-        return output
+        return output.isEmpty ? nil : output
+    }
+
+    /// Returns the logical line range (startRow...endRow) across soft-wrapped rows for triple-click selection
+    public func logicalLineRange(containing absRow: Int) -> ClosedRange<Int> {
+        var top = absRow
+        while top > 0, let prev = absoluteLine(at: top - 1), prev.isWrapped {
+            top -= 1
+        }
+        var bottom = absRow
+        while bottom + 1 < totalLineCount, let cur = absoluteLine(at: bottom), cur.isWrapped {
+            bottom += 1
+        }
+        return top...bottom
     }
 
     /// Search across entire scrollback + active screen

@@ -414,6 +414,13 @@ struct SettingsView: View {
                     }
 
                     Toggle(l10n.t("settings.copy_on_select"), isOn: $configService.config.terminal.copyOnSelect)
+                    Toggle(
+                        l10n.t("settings.right_click_paste"),
+                        isOn: Binding(
+                            get: { configService.config.terminal.rightClickAction == "paste" },
+                            set: { configService.config.terminal.rightClickAction = $0 ? "paste" : "menu" }
+                        )
+                    )
                     Toggle(l10n.t("settings.paste_middle"), isOn: $configService.config.terminal.pasteOnMiddleClick)
                     Toggle(l10n.t("settings.bracketed_paste"), isOn: $configService.config.terminal.bracketedPaste)
                     Toggle(l10n.t("settings.linkify"), isOn: $configService.config.terminal.linkifyEnabled)

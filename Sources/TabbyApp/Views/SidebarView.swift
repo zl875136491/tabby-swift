@@ -10,17 +10,13 @@ private final class SidebarUIState: ObservableObject {
 }
 
 /// Tabby-style native macOS Sidebar:
-/// Displays ONLY active connections/sessions, with `+` launching the dedicated Connections Page.
+/// Flat always-expanded list of active connections + centered `+` button below.
 struct SidebarView: View {
     @ObservedObject var workspace: WorkspaceStore
     @ObservedObject var configService: ConfigService
     @ObservedObject var forwardManager: PortForwardManager = .shared
     @ObservedObject var l10n: LocalizationService = .shared
     @StateObject private var ui = SidebarUIState()
-
-    private var scheme: TerminalColorScheme {
-        configService.activeColorScheme
-    }
 
     private var terminalTabs: [SplitTabState] {
         workspace.tabs.compactMap { tab in
@@ -31,37 +27,27 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Active Connections List (pure Tabby vertical sidebar)
+            // Flat, always-expanded Active Connections list (no collapsible section header)
             List {
-                Section {
-                    ForEach(terminalTabs) { tabState in
-                        activeTabRow(tabState)
-                    }
+                ForEach(terminalTabs) { tabState in
+                    activeTabRow(tabState)
+                }
 
-                    // Prominent `+` button right below active connections (Tabby pattern)
+                // Centered `+` button right below active sessions
+                HStack {
+                    Spacer()
                     Button(action: { workspace.openConnectionsPage() }) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundColor(.accentColor)
-                            Text(l10n.t("action.connect_new_tab"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.primary)
-                            Spacer()
-                        }
-                        .padding(.vertical, 4)
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 34, height: 26)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
                     .help(l10n.t("toolbar.profiles"))
-                } header: {
-                    HStack {
-                        Text(l10n.t("sidebar.sessions"))
-                        Spacer()
-                        Text("\(terminalTabs.count)")
-                            .font(.caption2.monospaced())
-                            .foregroundColor(.secondary)
-                    }
+                    Spacer()
                 }
+                .padding(.vertical, 4)
             }
             .listStyle(.sidebar)
 
@@ -99,15 +85,8 @@ struct SidebarView: View {
 
             Divider()
 
-            // Minimal Bottom Action Bar: + (Connections Page) | Broadcast | Settings
+            // Minimal Bottom Action Bar (removed bottom-left `+` button)
             HStack(spacing: 10) {
-                Button(action: { workspace.openConnectionsPage() }) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .buttonStyle(.borderless)
-                .help(l10n.t("sidebar.connections"))
-
                 Button(action: { ui.showBroadcastBar.toggle() }) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.system(size: 12))

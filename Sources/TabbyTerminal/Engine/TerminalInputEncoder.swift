@@ -76,17 +76,23 @@ public enum TerminalInputEncoder {
         }
 
         // Control + character (Ctrl+A..Z, Ctrl+[, Ctrl+\, Ctrl+], Ctrl+Space, Ctrl+_)
-        if hasControl, let chars = event.charactersIgnoringModifiers, let first = chars.utf8.first {
-            let upper = (first >= 97 && first <= 122) ? (first - 32) : first
-            if upper >= 64 && upper <= 95 { // @, A..Z, [, \, ], ^, _
-                let ctrlByte = upper - 64
+        // Works reliably under both English and Chinese IME by checking ASCII first, then ANSI keyCode fallback.
+        if hasControl {
+            if let chars = event.charactersIgnoringModifiers, let first = chars.utf8.first {
+                let upper = (first >= 97 && first <= 122) ? (first - 32) : first
+                if upper >= 64 && upper <= 95 { // @, A..Z, [, \, ], ^, _
+                    let ctrlByte = upper - 64
+                    return Data(treatOptionAsMeta ? [0x1B, ctrlByte] : [ctrlByte])
+                }
+                if first == 32 { // Ctrl+Space -> NUL
+                    return Data([0x00])
+                }
+                if first == 47 { // Ctrl+/ -> 0x1F
+                    return Data([0x1F])
+                }
+            }
+            if let ctrlByte = controlByteForKeyCode(event.keyCode) {
                 return Data(treatOptionAsMeta ? [0x1B, ctrlByte] : [ctrlByte])
-            }
-            if first == 32 { // Ctrl+Space -> NUL
-                return Data([0x00])
-            }
-            if first == 47 { // Ctrl+/ -> 0x1F
-                return Data([0x1F])
             }
         }
 
@@ -138,5 +144,44 @@ public enum TerminalInputEncoder {
             return Data("\u{1B}[1;\(modCode)\(letter)".utf8)
         }
         return Data("\u{1B}O\(letter)".utf8)
+    }
+
+    /// Fallback ANSI virtual keyCode -> ASCII control byte (works regardless of active CJK/non-Latin IME)
+    private static func controlByteForKeyCode(_ keyCode: UInt16) -> UInt8? {
+        switch keyCode {
+        case 0:  return 0x01 // Ctrl+A
+        case 11: return 0x02 // Ctrl+B
+        case 8:  return 0x03 // Ctrl+C (SIGINT)
+        case 2:  return 0x04 // Ctrl+D (EOF)
+        case 14: return 0x05 // Ctrl+E
+        case 3:  return 0x06 // Ctrl+F
+        case 5:  return 0x07 // Ctrl+G
+        case 4:  return 0x08 // Ctrl+H
+        case 34: return 0x09 // Ctrl+I
+        case 38: return 0x0A // Ctrl+J
+        case 40: return 0x0B // Ctrl+K
+        case 37: return 0x0C // Ctrl+L
+        case 46: return 0x0D // Ctrl+M
+        case 45: return 0x0E // Ctrl+N
+        case 31: return 0x0F // Ctrl+O
+        case 35: return 0x10 // Ctrl+P
+        case 12: return 0x11 // Ctrl+Q
+        case 15: return 0x12 // Ctrl+R
+        case 1:  return 0x13 // Ctrl+S
+        case 17: return 0x14 // Ctrl+T
+        case 32: return 0x15 // Ctrl+U
+        case 9:  return 0x16 // Ctrl+V
+        case 13: return 0x17 // Ctrl+W
+        case 7:  return 0x18 // Ctrl+X
+        case 16: return 0x19 // Ctrl+Y
+        case 6:  return 0x1A // Ctrl+Z (SIGTSTP)
+        case 33: return 0x1B // Ctrl+[
+        case 42: return 0x1C // Ctrl+\
+        case 30: return 0x1D // Ctrl+]
+        case 22: return 0x1E // Ctrl+^ (Ctrl+6)
+        case 27: return 0x1F // Ctrl+_ (Ctrl+-)
+        case 49: return 0x00 // Ctrl+Space
+        default: return nil
+        }
     }
 }

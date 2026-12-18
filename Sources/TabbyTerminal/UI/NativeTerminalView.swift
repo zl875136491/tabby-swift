@@ -160,7 +160,8 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
         var advance = CGSize.zero
         CTFontGetAdvancesForGlyphs(ctFont, .horizontal, &glyph, &advance, 1)
 
-        self.cellWidth = max(4.0, ceil(advance.width * 2.0) / 2.0)
+        // Keep exact advance width (no 0.5pt rounding drift between selection grid and rendered glyphs!)
+        self.cellWidth = max(4.0, advance.width)
         self.fontAscent = CTFontGetAscent(ctFont)
         self.fontDescent = CTFontGetDescent(ctFont)
         let leading = CTFontGetLeading(ctFont)
@@ -177,13 +178,12 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
         controller?.resize(cols: cols, rows: rows)
     }
 
-    // MARK: - CoreText / CoreGraphics High-Speed Rendering
+    // MARK: - CoreText / CoreGraphics High-Speed Exact-Grid Rendering
 
     public override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let bgRGB = colorScheme.backgroundRGB
 
-        // Fill terminal background
         ctx.setFillColor(bgRGB.nsColor.withAlphaComponent(backgroundOpacity).cgColor)
         ctx.fill(dirtyRect)
 
@@ -202,7 +202,6 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
             let matches = buffer.searchMatches
             let activeMatchIdx = buffer.activeSearchMatchIndex
 
-            // Only render rows intersecting dirtyRect
             let firstVisRow = max(0, Int(floor((dirtyRect.minY - paddingY) / cellHeight)))
             let lastVisRow = min(visibleRows - 1, Int(ceil((dirtyRect.maxY - paddingY) / cellHeight)))
             guard firstVisRow <= lastVisRow else { return }
@@ -235,7 +234,6 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
                     }
 
                     if let bg = cellBG {
-                        // Coalesce contiguous cells with identical background
                         var runEnd = col + 1
                         while runEnd < cellCount {
                             let nextCell = line.cells[runEnd]
@@ -276,9 +274,8 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
                     }
                 }
 
-                // Pass 2: Glyph runs via CoreText (fast batched drawing for ASCII/styled spans)
+                // Pass 2: Exact-grid glyph rendering (guarantees 1:1 visual alignment with selection & mouse grid)
                 ctx.saveGState()
-                // Flip text matrix for flipped NSView
                 ctx.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
                 let baselineY = rowY + (cellHeight - (fontAscent + fontDescent)) * 0.5 + fontAscent
 
@@ -315,50 +312,85 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
                     else if isItalic { font = italicFont }
                     else { font = regularFont }
 
-                    // Batch contiguous narrow cells with identical style
-                    var runText = String(cell.character)
-                    var runCols = isWide ? 2 : 1
-                    if !isWide {
+                    // Fast path: batch pure ASCII narrow characters drawn at exact cell grid positions
+                    if !isWide && cell.character.isASCII {
+                        var asciiCols: [Int] = [col]
+                        var asciiChars: [UniChar] = [cell.character.utf16.first ?? 0x20]
                         var nextCol = col + 1
                         while nextCol < cellCount {
                             let nc = line.cells[nextCol]
                             if nc.attributes.contains(.wideChar) || nc.attributes.contains(.wideContinuation) || nc.attributes.contains(.hidden) {
                                 break
                             }
+                            if !nc.character.isASCII { break }
                             if nc.fg != cell.fg || nc.bg != cell.bg || nc.attributes != cell.attributes || nc.hyperlink != cell.hyperlink {
                                 break
                             }
-                            runText.append(nc.character)
+                            asciiCols.append(nextCol)
+                            asciiChars.append(nc.character.utf16.first ?? 0x20)
                             nextCol += 1
-                            runCols += 1
                         }
-                    }
 
-                    let xPos = paddingX + CGFloat(col) * cellWidth
-                    let attrs: [NSAttributedString.Key: Any] = [
-                        .font: font,
-                        .foregroundColor: fgRGB.nsColor
-                    ]
-                    let attrStr = NSAttributedString(string: runText, attributes: attrs)
-                    let ctLine = CTLineCreateWithAttributedString(attrStr)
-                    ctx.textPosition = CGPoint(x: xPos, y: baselineY)
-                    CTLineDraw(ctLine, ctx)
+                        let count = asciiChars.count
+                        var glyphs = [CGGlyph](repeating: 0, count: count)
+                        let ctFont = font as CTFont
+                        if CTFontGetGlyphsForCharacters(ctFont, &asciiChars, &glyphs, count) {
+                            var positions = [CGPoint](repeating: .zero, count: count)
+                            for i in 0..<count {
+                                positions[i] = CGPoint(x: paddingX + CGFloat(asciiCols[i]) * cellWidth, y: baselineY)
+                            }
+                            ctx.setFillColor(fgRGB.cgColor)
+                            CTFontDrawGlyphs(ctFont, &glyphs, &positions, count, ctx)
+                        } else {
+                            // Fallback per-cell CTLine
+                            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: fgRGB.nsColor]
+                            for i in 0..<count {
+                                let xPos = paddingX + CGFloat(asciiCols[i]) * cellWidth
+                                let s = String(UnicodeScalar(asciiChars[i]) ?? " ")
+                                let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: attrs))
+                                ctx.textPosition = CGPoint(x: xPos, y: baselineY)
+                                CTLineDraw(ctLine, ctx)
+                            }
+                        }
 
-                    if isUnderline {
-                        ctx.setFillColor(fgRGB.cgColor)
-                        ctx.fill(CGRect(x: xPos, y: baselineY + 1.5, width: CGFloat(runCols) * cellWidth, height: 1.0))
-                    }
-                    if isStrike {
-                        ctx.setFillColor(fgRGB.cgColor)
-                        ctx.fill(CGRect(x: xPos, y: rowY + cellHeight * 0.5, width: CGFloat(runCols) * cellWidth, height: 1.0))
-                    }
+                        let xStart = paddingX + CGFloat(col) * cellWidth
+                        let runWidth = CGFloat(count) * cellWidth
+                        if isUnderline {
+                            ctx.setFillColor(fgRGB.cgColor)
+                            ctx.fill(CGRect(x: xStart, y: baselineY + 1.5, width: runWidth, height: 1.0))
+                        }
+                        if isStrike {
+                            ctx.setFillColor(fgRGB.cgColor)
+                            ctx.fill(CGRect(x: xStart, y: rowY + cellHeight * 0.5, width: runWidth, height: 1.0))
+                        }
+                        col += count
+                    } else {
+                        // Single non-ASCII or Wide (CJK/Emoji) character positioned at exact cell col
+                        let runCols = isWide ? 2 : 1
+                        let xPos = paddingX + CGFloat(col) * cellWidth
+                        let attrs: [NSAttributedString.Key: Any] = [
+                            .font: font,
+                            .foregroundColor: fgRGB.nsColor
+                        ]
+                        let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: String(cell.character), attributes: attrs))
+                        ctx.textPosition = CGPoint(x: xPos, y: baselineY)
+                        CTLineDraw(ctLine, ctx)
 
-                    col += runCols
+                        if isUnderline {
+                            ctx.setFillColor(fgRGB.cgColor)
+                            ctx.fill(CGRect(x: xPos, y: baselineY + 1.5, width: CGFloat(runCols) * cellWidth, height: 1.0))
+                        }
+                        if isStrike {
+                            ctx.setFillColor(fgRGB.cgColor)
+                            ctx.fill(CGRect(x: xPos, y: rowY + cellHeight * 0.5, width: CGFloat(runCols) * cellWidth, height: 1.0))
+                        }
+                        col += runCols
+                    }
                 }
                 ctx.restoreGState()
             }
 
-            // Pass 3: Render Cursor (only when scrolled to bottom and visible)
+            // Pass 3: Render Cursor
             if buffer.scrollOffset == 0 && buffer.cursorVisible {
                 let cRow = buffer.cursorRow
                 let cCol = buffer.cursorCol
@@ -377,7 +409,6 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
                         switch shape {
                         case .block:
                             ctx.fill(CGRect(x: cx, y: cy, width: cellWidth, height: cellHeight))
-                            // Redraw character underneath block cursor in inverse color
                             if let line = buffer.absoluteLine(at: topAbsoluteRow + cRow), cCol < line.cells.count {
                                 let ch = line.cells[cCol].character
                                 if ch != " " {
@@ -402,7 +433,7 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
                 }
             }
 
-            // Pass 4: IME Marked Text Overlay (for Chinese/Japanese/Korean input)
+            // Pass 4: IME Marked Text Overlay
             if markedTextStorage.length > 0 {
                 let cx = paddingX + CGFloat(buffer.cursorCol) * cellWidth
                 let cy = paddingY + CGFloat(buffer.cursorRow) * cellHeight
@@ -423,7 +454,7 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
                 ctx.restoreGState()
             }
 
-            // Pass 5: Subtle scrollbar indicator when scrolled up
+            // Pass 5: Subtle scrollbar indicator
             if buffer.scrollOffset > 0 && buffer.scrollbackCount > 0 {
                 let trackH = bounds.height - 12
                 let ratio = CGFloat(visibleRows) / CGFloat(totalLines)
@@ -451,15 +482,38 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
         return true
     }
 
-    // MARK: - Keyboard & IME Input
+    // MARK: - Standard macOS Responder Actions (Cmd+C, Cmd+V, Cmd+A)
+
+    @objc public func copy(_ sender: Any?) {
+        controller?.copySelection()
+    }
+
+    @objc public func paste(_ sender: Any?) {
+        controller?.pasteFromClipboard()
+    }
+
+    @objc public override func selectAll(_ sender: Any?) {
+        guard let buffer = controller?.buffer else { return }
+        buffer.withLock {
+            let lastRow = max(0, buffer.totalLineCount - 1)
+            buffer.selection = TerminalSelection(
+                start: TerminalPoint(row: 0, col: 0),
+                end: TerminalPoint(row: lastRow, col: max(0, buffer.cols - 1))
+            )
+        }
+        needsDisplay = true
+    }
+
+    // MARK: - Keyboard & IME Input (Cmd+C, Cmd+V, Ctrl+C, Ctrl+Z)
 
     public override func keyDown(with event: NSEvent) {
         cursorBlinkOn = true
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
-        // Let Command shortcuts bubble up to menu/SwiftUI
         if flags.contains(.command) {
-            super.keyDown(with: event)
+            if !handleCommandShortcut(event, flags: flags) {
+                super.keyDown(with: event)
+            }
             return
         }
 
@@ -468,6 +522,19 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
             let delta = (event.keyCode == 116) ? 15 : -15
             scrollLines(delta)
             return
+        }
+
+        // Control shortcuts (Ctrl+C, Ctrl+Z, Ctrl+D, etc.) ALWAYS bypass IME and send directly to PTY
+        if flags.contains(.control) {
+            let appCursor = controller?.buffer.withLock { $0.applicationCursorKeys } ?? false
+            if let encoded = TerminalInputEncoder.encodeKeyEvent(
+                event,
+                applicationCursorKeys: appCursor,
+                altIsMeta: terminalConfig.altIsMeta
+            ) {
+                controller?.sendData(encoded)
+                return
+            }
         }
 
         // Use IME only when no Control/Option-as-Meta and not a special function/arrow key
@@ -489,28 +556,62 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self else {
+            return super.performKeyEquivalent(with: event)
+        }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, let chars = event.charactersIgnoringModifiers?.lowercased() {
-            switch chars {
-            case "c":
-                if let text = controller?.buffer.withLock({ $0.selectedText() }), !text.isEmpty {
-                    controller?.copySelection()
-                    return true
-                }
-            case "v":
-                controller?.pasteFromClipboard()
+
+        // Intercept Cmd+C / Cmd+V / Cmd+A / Cmd+K / Cmd+F directly
+        if flags.contains(.command) {
+            if handleCommandShortcut(event, flags: flags) {
                 return true
-            case "k":
-                controller?.clearBuffer()
-                return true
-            case "f":
-                onOpenSearch?()
-                return true
-            default:
-                break
             }
         }
+
+        // Intercept Control+key (Ctrl+C, Ctrl+Z, etc.) before macOS/SwiftUI can swallow them
+        if flags.contains(.control) && !flags.contains(.command) {
+            let appCursor = controller?.buffer.withLock { $0.applicationCursorKeys } ?? false
+            if let encoded = TerminalInputEncoder.encodeKeyEvent(
+                event,
+                applicationCursorKeys: appCursor,
+                altIsMeta: terminalConfig.altIsMeta
+            ) {
+                controller?.sendData(encoded)
+                return true
+            }
+        }
+
         return super.performKeyEquivalent(with: event)
+    }
+
+    private func handleCommandShortcut(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        guard flags == .command else { return false }
+        let keyCode = event.keyCode
+        let chars = event.charactersIgnoringModifiers?.lowercased()
+        if chars == "c" || keyCode == 8 {
+            if let text = controller?.buffer.withLock({ $0.selectedText() }), !text.isEmpty {
+                controller?.copySelection()
+                return true
+            }
+            return true
+        }
+        if chars == "v" || keyCode == 9 {
+            controller?.pasteFromClipboard()
+            return true
+        }
+        if chars == "a" || keyCode == 0 {
+            selectAll(nil)
+            return true
+        }
+        if chars == "k" || keyCode == 40 {
+            controller?.clearBuffer()
+            return true
+        }
+        if chars == "f" || keyCode == 3 {
+            onOpenSearch?()
+            return true
+        }
+        return false
     }
 
     // MARK: - NSTextInputClient (CJK IME Support)
@@ -571,7 +672,7 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
 
     public override func doCommand(by selector: Selector) {}
 
-    // MARK: - Mouse, Selection, Links & Scrolling
+    // MARK: - Mouse, Smart Selection, Right-Click Paste, Links & Scrolling
 
     private func gridCoordinates(for event: NSEvent) -> (visRow: Int, col: Int, absRow: Int)? {
         guard let buffer = controller?.buffer else { return nil }
@@ -608,17 +709,20 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
             return
         }
 
-        // Double click selects word, triple click selects line
+        // Double click -> smart word selection; Triple click -> full logical line selection
         if event.clickCount == 2 {
             selectWord(absRow: coords.absRow, col: coords.col, buffer: buffer)
             if terminalConfig.copyOnSelect { controller?.copySelection() }
             needsDisplay = true
             return
-        } else if event.clickCount == 3 {
+        } else if event.clickCount >= 3 {
             buffer.withLock {
+                let rowRange = buffer.logicalLineRange(containing: coords.absRow)
+                let lastLine = buffer.absoluteLine(at: rowRange.upperBound)
+                let lastNonSpace = lastLine?.cells.lastIndex(where: { $0.character != " " && !$0.attributes.contains(.wideContinuation) }) ?? (buffer.cols - 1)
                 buffer.selection = TerminalSelection(
-                    start: TerminalPoint(row: coords.absRow, col: 0),
-                    end: TerminalPoint(row: coords.absRow, col: buffer.cols - 1)
+                    start: TerminalPoint(row: rowRange.lowerBound, col: 0),
+                    end: TerminalPoint(row: rowRange.upperBound, col: max(0, lastNonSpace))
                 )
             }
             if terminalConfig.copyOnSelect { controller?.copySelection() }
@@ -661,6 +765,16 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
         }
     }
 
+    public override func rightMouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        onActivatePane?()
+        if terminalConfig.rightClickAction == "paste" {
+            controller?.pasteFromClipboard()
+            return
+        }
+        super.rightMouseDown(with: event)
+    }
+
     public override func otherMouseDown(with event: NSEvent) {
         if event.buttonNumber == 2 && terminalConfig.pasteOnMiddleClick {
             controller?.pasteFromClipboard()
@@ -685,7 +799,6 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
         }
 
         if isAltScreen {
-            // Send up/down arrow keys for alternate screen pagers like less/man
             scrollAccumulator += deltaY
             let lines = Int(scrollAccumulator)
             if lines != 0 {
@@ -716,18 +829,59 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
         needsDisplay = true
     }
 
+    /// Tabby-style smart double-click selection (respects wordSeparators, CJK wide chars & whitespace runs)
     private func selectWord(absRow: Int, col: Int, buffer: TerminalBuffer) {
         let separators = Set(terminalConfig.wordSeparators)
         buffer.withLock {
             guard let line = buffer.absoluteLine(at: absRow), col < line.cells.count else { return }
-            var startCol = col
-            var endCol = col
-            while startCol > 0 && !separators.contains(line.cells[startCol - 1].character) {
-                startCol -= 1
+            var pivot = col
+            if pivot > 0 && line.cells[pivot].attributes.contains(.wideContinuation) {
+                pivot -= 1
             }
-            while endCol + 1 < line.cells.count && !separators.contains(line.cells[endCol + 1].character) {
-                endCol += 1
+            let clickedChar = line.cells[pivot].character
+            let clickedIsSpace = (clickedChar == " ")
+            let clickedIsSep = !clickedIsSpace && separators.contains(clickedChar)
+
+            var startCol = pivot
+            var endCol = pivot
+
+            if clickedIsSpace {
+                while startCol > 0 && line.cells[startCol - 1].character == " " {
+                    startCol -= 1
+                }
+                while endCol + 1 < line.cells.count && line.cells[endCol + 1].character == " " {
+                    endCol += 1
+                }
+            } else if clickedIsSep {
+                // Single punctuation separator selected
+                if line.cells[endCol].attributes.contains(.wideChar) && endCol + 1 < line.cells.count {
+                    endCol += 1
+                }
+            } else {
+                // Smart token/word (filenames, paths, IPs, URLs, identifiers)
+                while startCol > 0 {
+                    let prev = line.cells[startCol - 1]
+                    if prev.attributes.contains(.wideContinuation) {
+                        startCol -= 1
+                        continue
+                    }
+                    if separators.contains(prev.character) { break }
+                    startCol -= 1
+                }
+                while endCol + 1 < line.cells.count {
+                    let next = line.cells[endCol + 1]
+                    if next.attributes.contains(.wideContinuation) {
+                        endCol += 1
+                        continue
+                    }
+                    if separators.contains(next.character) { break }
+                    endCol += 1
+                }
+                if line.cells[endCol].attributes.contains(.wideChar) && endCol + 1 < line.cells.count {
+                    endCol += 1
+                }
             }
+
             buffer.selection = TerminalSelection(
                 start: TerminalPoint(row: absRow, col: startCol),
                 end: TerminalPoint(row: absRow, col: endCol)
@@ -754,38 +908,41 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
     // MARK: - Context Menu
 
     public override func menu(for event: NSEvent) -> NSMenu? {
+        if terminalConfig.rightClickAction == "paste" {
+            return nil
+        }
         let menu = NSMenu()
-        let copyItem = NSMenuItem(title: "Copy", action: #selector(contextCopy), keyEquivalent: "c")
+        let copyItem = NSMenuItem(title: LocalizationService.shared.t("action.copy"), action: #selector(copy(_:)), keyEquivalent: "c")
         copyItem.target = self
         menu.addItem(copyItem)
 
-        let pasteItem = NSMenuItem(title: "Paste", action: #selector(contextPaste), keyEquivalent: "v")
+        let pasteItem = NSMenuItem(title: LocalizationService.shared.t("action.paste"), action: #selector(paste(_:)), keyEquivalent: "v")
         pasteItem.target = self
         menu.addItem(pasteItem)
 
         menu.addItem(.separator())
 
-        let splitR = NSMenuItem(title: "Split Right", action: #selector(contextSplitRight), keyEquivalent: "")
+        let splitR = NSMenuItem(title: LocalizationService.shared.t("action.split_right"), action: #selector(contextSplitRight), keyEquivalent: "")
         splitR.target = self
         menu.addItem(splitR)
 
-        let splitD = NSMenuItem(title: "Split Down", action: #selector(contextSplitDown), keyEquivalent: "")
+        let splitD = NSMenuItem(title: LocalizationService.shared.t("action.split_down"), action: #selector(contextSplitDown), keyEquivalent: "")
         splitD.target = self
         menu.addItem(splitD)
 
         menu.addItem(.separator())
 
-        let findItem = NSMenuItem(title: "Find in Terminal", action: #selector(contextFind), keyEquivalent: "f")
+        let findItem = NSMenuItem(title: LocalizationService.shared.t("menu.find"), action: #selector(contextFind), keyEquivalent: "f")
         findItem.target = self
         menu.addItem(findItem)
 
-        let clearItem = NSMenuItem(title: "Clear Terminal", action: #selector(contextClear), keyEquivalent: "k")
+        let clearItem = NSMenuItem(title: LocalizationService.shared.t("menu.clear"), action: #selector(contextClear), keyEquivalent: "k")
         clearItem.target = self
         menu.addItem(clearItem)
 
         if controller?.profile.type == .ssh {
             menu.addItem(.separator())
-            let sftpItem = NSMenuItem(title: "Toggle SFTP Browser", action: #selector(contextSFTP), keyEquivalent: "")
+            let sftpItem = NSMenuItem(title: LocalizationService.shared.t("menu.toggle_sftp"), action: #selector(contextSFTP), keyEquivalent: "")
             sftpItem.target = self
             menu.addItem(sftpItem)
         }
@@ -793,8 +950,6 @@ public final class NativeTerminalView: NSView, NSTextInputClient {
         return menu
     }
 
-    @objc private func contextCopy() { controller?.copySelection() }
-    @objc private func contextPaste() { controller?.pasteFromClipboard() }
     @objc private func contextSplitRight() { onSplitRight?() }
     @objc private func contextSplitDown() { onSplitDown?() }
     @objc private func contextFind() { onOpenSearch?() }
